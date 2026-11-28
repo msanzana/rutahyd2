@@ -37,16 +37,11 @@ on:
         required: false
         type: string
         default: ''
-      verificacion_run:
-        description: 'Run exitoso en modo verificar de este paquete; vacio al verificar'
-        required: false
-        type: string
-        default: ''
-      respaldo_sha256:
-        description: 'SHA256 del ZIP descifrado comprobado localmente; vacio al verificar'
-        required: false
-        type: string
-        default: ''
+      copia_archivada:
+        description: 'Confirmo que guarde la copia cifrada fuera de GitHub (solo publicar)'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,8 +64,8 @@ jobs:
       EXPECTED_SHA: ${{ inputs.sha256 }}
       MODO: ${{ inputs.modo }}
       CONFIRMACION: ${{ inputs.confirmacion }}
-      VERIFIED_RUN: ${{ inputs.verificacion_run }}
-      RECOVERED_SHA: ${{ inputs.respaldo_sha256 }}
+      VERIFIED_RUN: "46184956566"
+      ARCHIVED: ${{ inputs.copia_archivada }}
     steps:
       - name: Comprobar parametros y origen del artefacto
         env:
@@ -86,23 +81,28 @@ jobs:
           test "$VERSION:$SOURCE_RUN:$ARTIFACT_ID:${EXPECTED_SHA,,}" = 'V109E6B:46183036123:15277424793:ea7b12a8a1b47c669696117bbf9a9ee93e4928da1f37518e1a277bd186445fee'
           if [[ "$MODO" == publicar ]]; then
             test "$CONFIRMACION" = PUBLICAR-V109E6B
-            [[ "$VERIFIED_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
-            [[ "$RECOVERED_SHA" =~ ^[a-f0-9]{64}$ ]]
+            test "$ARCHIVED" = true
+            test "$VERIFIED_RUN" = 46184956566
             test "$VERIFIED_RUN" != "$GITHUB_RUN_ID"
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > verificacion.json
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > actual.json
             python3 - <<'PYCHECK'
           import json, os
+          from datetime import datetime, timezone
+          # Recovery receipt from the owner: PUB06B 46124730824, 28 Nov 2026.
+          # Same key; no claim of decryption of this package. Re-audit at 30 days.
+          assert datetime(2026,11,28,8,14,tzinfo=timezone.utc) <= datetime.now(timezone.utc) < datetime(2026,12,28,8,14,tzinfo=timezone.utc), 'Auditoria de clave vencida; renovar prueba de recuperacion'
           a=json.load(open('verificacion.json')); b=json.load(open('actual.json'))
           assert a['status']=='completed' and a['conclusion']=='success' and a['head_branch']=='main'
           assert a['workflow_id']==b['workflow_id'] and a['event']=='workflow_dispatch'
-          assert a['id']==int(os.environ['VERIFIED_RUN'])
+          assert a['id']==int(os.environ['VERIFIED_RUN']) and a['head_sha']=='7e37ff2f2dbf3566139625f1f8f8c2146a6e3ebd'
           PYCHECK
             previous_commit=$(jq -r .head_sha verificacion.json)
             workflow='.github/workflows/rutahd-publicacion.yml'
-            test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$previous_commit" --jq .sha)" = "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$GITHUB_SHA" --jq .sha)"
+            # Pin the exact verified R1 workflow; R2 only changes backup custody gates.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$previous_commit" --jq .sha)" = ac3bbcd89e1d8306d9d6f243652a5b0809595386
           else
-            test "$MODO" = verificar && test -z "$CONFIRMACION" && test -z "$VERIFIED_RUN" && test -z "$RECOVERED_SHA"
+            test "$MODO" = verificar && test -z "$CONFIRMACION" && test "$ARCHIVED" = false
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
@@ -269,22 +269,41 @@ jobs:
           sparse-checkout: deployment/keys/rutahd-respaldo-public-20261128.pem
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Obtener respaldo de verificacion aprobado
+      - name: Obtener y cotejar respaldo cifrado y resultado de verificacion fijados
         if: inputs.modo == 'publicar'
-        uses: actions/download-artifact@v4
-        with:
-          name: rutahd-pub07-respaldo-${{ inputs.version }}-${{ inputs.verificacion_run }}
-          run-id: ${{ inputs.verificacion_run }}
-          github-token: ${{ github.token }}
-          path: respaldo-verificado
-      - name: Obtener resultado de verificacion aprobado
-        if: inputs.modo == 'publicar'
-        uses: actions/download-artifact@v4
-        with:
-          name: rutahd-pub07-resultado-${{ inputs.verificacion_run }}
-          run-id: ${{ inputs.verificacion_run }}
-          github-token: ${{ github.token }}
-          path: resultado-verificado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/artifacts?per_page=100" > artifacts-verificacion.json
+          python3 - <<'PY'
+          import json, os
+          a=[x for p in json.load(open('artifacts-verificacion.json')) for x in p['artifacts']]
+          expected=[(15279640204,'rutahd-pub07-respaldo-V109E6B-46184956566','12e645c43f7d6208e7af6c282f7e654bf11c1e1c7ea0315af339783f7ba03006'),(15278984052,'rutahd-pub07-resultado-46184956566','27718d178bec2d76791e5dd7ab5071054a8268b335589b64f9f7bd920cf622c5')]
+          for aid,name,digest in expected:
+              m=[x for x in a if x['id']==aid]
+              assert len(m)==1 and m[0]['name']==name and m[0]['digest']=='sha256:'+digest and m[0]['expired'] is False
+              assert 0 < m[0]['size_in_bytes'] <= 52428800
+          PY
+          for pair in '15279640204:respaldo-verificado.zip:12e645c43f7d6208e7af6c282f7e654bf11c1e1c7ea0315af339783f7ba03006' '15278984052:resultado-verificado.zip:27718d178bec2d76791e5dd7ab5071054a8268b335589b64f9f7bd920cf622c5'; do
+            IFS=: read -r aid output digest <<< "$pair"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 52428800 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$aid/zip" --output "$output"
+            printf '%s  %s\n' "$digest" "$output" | sha256sum --check --strict
+          done
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          for name, allowed in [('respaldo-verificado',{'respaldo.cifrado.json','resultado.json'}),('resultado-verificado',{'resultado-pub07.json'})]:
+              out=Path(name);out.mkdir(mode=0o700,exist_ok=False)
+              with zipfile.ZipFile(name+'.zip') as z:
+                  assert len(z.infolist())==len(allowed) and set(z.namelist())==allowed
+                  assert sum(x.file_size for x in z.infolist()) <= 52428800
+                  assert z.testzip() is None
+                  for item in allowed: (out/item).write_bytes(z.read(item))
+          print('RESPALDO_PREVIO_CIFRADO_INTEGRO; no implica descifrado')
+          PY
       - name: Preparar servidor FTPS local de ensayo
         shell: bash
         run: |
@@ -739,17 +758,20 @@ jobs:
                   previous=json.loads((recovered/'resultado.json').read_text())
                   proof=json.loads((Path('resultado-verificado')/'resultado-pub07.json').read_text())
                   need(proof=={'estado':'LISTO_PARA_PUBLICACION_EXPLICITA','archivos_intentados':0,'errores':[],'run_id':os.environ['VERIFIED_RUN']},'Verificacion anterior no acredita modo solo lectura')
-                  need(envelope['zip_sha256']==os.environ['RECOVERED_SHA'],'SHA256 del respaldo recuperado no coincide')
-                  need(envelope['public_key_sha256']==key_fingerprint,'Clave recuperada distinta')
+                  need(envelope['format']=='rutahd-backup-pub04-v1' and envelope['algorithm']=='RSA-OAEP-SHA256+AES-256-GCM','Formato de respaldo incorrecto')
+                  need(envelope['zip_sha256']=='477d90d3a5374dd24a96a012033665bf51d82ab0da67d24d77d35349160b05fa','Hash declarado del ZIP previo no coincide')
+                  need(envelope['public_key_sha256']==key_fingerprint,'Clave de respaldo distinta a la acreditada en PUB06B')
+                  need(len(base64.b64decode(envelope['encrypted_key_b64'],validate=True))==512 and len(base64.b64decode(envelope['nonce_b64'],validate=True))==12 and len(base64.b64decode(envelope['ciphertext_b64'],validate=True))>16,'Sobre cifrado invalido')
                   need(sha((recovered/'respaldo.cifrado.json').read_bytes())==previous['encrypted_sha256'],'Artefacto previo inconsistente')
-                  need(previous['preflight_run']==os.environ['VERIFIED_RUN'] and previous['blockers']==[],'Evidencia previa incorrecta')
+                  need(previous['preflight_run']==os.environ['VERIFIED_RUN'] and previous['workflow_sha']=='7e37ff2f2dbf3566139625f1f8f8c2146a6e3ebd' and previous['blockers']==[] and previous['publication_enabled'] is False,'Evidencia previa incorrecta')
                   for k in ('version','source_run','artifact_id','source_zip_sha256','guard_hashes','dependencies'):
                       need(metadata[k]==previous[k],'Contrato previo cambio: '+k)
-                  need(plan==previous['plan'] and len(plan)==19,'Plan cambio desde respaldo recuperado; detener y verificar nuevo respaldo')
+                  need(plan==previous['plan'] and len(plan)==19,'Plan cambio desde respaldo cifrado verificado; detener y revisar nuevo respaldo')
               metadata['plan']=plan
               metadata['local_rollback_cases']=tests
               metadata['isolated_ftps_rollback_cases']=isolated_tests
               metadata['publication_enabled']=False
+              metadata['recovery_policy']='clave acreditada por titular PUB06B 46124730824; auditoria de descifrado cada 30 dias; respaldo actual autoverificado AES-GCM antes de envolver clave; no descifrado con privada en este run'
               encrypted = encrypt_backup(items, blobs, blockers, pub, metadata)
               out = Path('respaldo-pub04')
               out.mkdir(exist_ok=False)
@@ -770,6 +792,7 @@ jobs:
           PY
           "$RUNNER_TEMP/pub06-venv/bin/python" "$RUNNER_TEMP/pub07-preflight.py"
       - name: Conservar respaldo cifrado y resultado de preflight
+        id: respaldo
         uses: actions/upload-artifact@v4
         with:
           name: rutahd-pub07-respaldo-${{ inputs.version }}-${{ github.run_id }}
@@ -803,6 +826,32 @@ jobs:
               f.write('- Reservas, conteos y traspasos siguen cerrados. No se ejecuta DDL. Aceptacion autenticada pendiente.\n')
           if r['blockers']:
               raise SystemExit('Preflight detenido por divergencias. Respaldo cifrado conservado.')
+          PY
+      - name: Descargar de nuevo respaldo recien almacenado y verificar bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKUP_ID: ${{ steps.respaldo.outputs.artifact-id }}
+          BACKUP_DIGEST: ${{ steps.respaldo.outputs.artifact-digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$BACKUP_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$BACKUP_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 --max-filesize 52428800 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$BACKUP_ID/zip" --output respaldo-releido.zip
+          printf '%s  respaldo-releido.zip\n' "$BACKUP_DIGEST" | sha256sum --check --strict
+          python3 - <<'PY'
+          import zipfile, json, hashlib, os
+          from pathlib import Path
+          with zipfile.ZipFile('respaldo-releido.zip') as z:
+              assert len(z.infolist())==2 and set(z.namelist())=={'respaldo.cifrado.json','resultado.json'}
+              assert sum(x.file_size for x in z.infolist()) <= 52428800 and z.testzip() is None
+              for n in z.namelist(): assert z.read(n)==(Path('respaldo-pub04')/n).read_bytes()
+              r=json.loads(z.read('resultado.json'));e=json.loads(z.read('respaldo.cifrado.json'))
+              assert r['preflight_run']==os.environ['GITHUB_RUN_ID'] and r['blockers']==[]
+              assert hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()==r['encrypted_sha256']
+              assert e['public_key_sha256']==r['public_key_sha256']
+          print('RESPALDO_RELEIDO_OK: ZIP y contenido cifrado identicos; sin descifrado con clave privada')
           PY
       - name: Comprobar HTTPS y ejecutar solo el modo autorizado
         env:
@@ -903,7 +952,7 @@ jobs:
               http('antes')
               with connect() as ftp: verify(ftp,originals)
               if os.environ['MODO']=='verificar': report('LISTO_PARA_PUBLICACION_EXPLICITA',0);return
-              check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109E6B','Autorizacion invalida')
+              check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109E6B' and os.environ['ARCHIVED']=='true','Autorizacion o copia independiente no confirmada')
               transact(rows,originals,targets,connect,read,write,verify,http,report)
           if __name__=='__main__':
               def interrupted(signum,frame): raise RuntimeError('Interrupcion solicitada')

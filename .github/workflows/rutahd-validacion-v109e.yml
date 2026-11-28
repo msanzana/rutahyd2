@@ -1,0 +1,258 @@
+name: Ruta H&D - Validacion integral V109E
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rutahd-validacion-v109e
+  cancel-in-progress: false
+env:
+  BACKEND_CANDIDATO: 'cf5a529c09a30840e861ba4631a6ef4e244980c6'
+  BACKEND_BASE: '41105da2a03b436336e0f71ff1aed5b4529f40e1'
+  FRONTEND_CANDIDATO: 'e57aaf0e103492cf69229e81230f3570d59eddaa'
+  FRONTEND_BASE: 'ee55aa4fec4d8f6a3fed7c17d2110a6c6925e9d4'
+jobs:
+  sqlite:
+    name: Reservas - sqlite aislado
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: log
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BACKEND_CANDIDATO }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
+      - name: Instalar dependencias sin acceso a produccion
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          test ! -f .env
+          composer install --no-interaction --prefer-dist --no-progress
+      - name: Ejecutar suite aislada
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p resultados
+          run_test() {
+            local script="$1" marker="$2"
+            php -l "tests/$script.php"
+            php "tests/$script.php" | tee "resultados/$script.log"
+            grep -Fx "$marker" "resultados/$script.log"
+          }
+          run_test plan_reserva_v109e1 V109E1_RESERVAS_OK
+          run_test saldo_reserva_v109e2a V109E2A_SALDO_RESERVA_OK
+          run_test lector_reserva_v109e2b1 V109E2B1_LECTOR_RESERVAS_OK
+          run_test reserva_solicitud_v109e2b2 V109E2B2_SOLICITUDES_OK
+          run_test reserva_aprobacion_v109e3a V109E3A_APROBACION_OK
+          run_test comprometido_reservas_v109e3b1 V109E3B1_COMPROMETIDO_OK
+          run_test reserva_confirmacion_v109e3b2 V109E3B2_CONFIRMACION_OK
+          run_test reserva_liberacion_v109e4a V109E4A_LIBERACION_OK
+          run_test reserva_anulacion_vencimiento_v109e4b V109E4B_ANULACION_VENCIMIENTO_OK
+          run_test plan_consumo_reserva_v109e4c1 V109E4C1_CONSUMO_OK
+          run_test saldo_consumo_reserva_v109e4c2a V109E4C2A_SALDO_CONSUMO_OK
+          run_test lector_consumo_reserva_v109e4c2b V109E4C2B_LECTOR_CONSUMO_OK
+          run_test reserva_consultas_v109e5a V109E5A_CONSULTAS_OK
+          run_test reserva_pdf_v109e5b2 V109E5B2_PDF_RESERVA_OK
+          run_test reserva_integracion_v109e6a V109E6A_BARRERAS_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109e-pruebas-sqlite
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn
+  mariadb:
+    name: Reservas - mariadb aislado
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
+          MARIADB_ROOT_HOST: '%'
+          MARIADB_DATABASE: rutahyd_v109e6a_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USERNAME: root
+      DB_PASSWORD: temporal_ci_solamente
+      DB_DATABASE: rutahyd_v109e6a_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BACKEND_CANDIDATO }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
+      - name: Instalar dependencias sin acceso a produccion
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          test ! -f .env
+          composer install --no-interaction --prefer-dist --no-progress
+      - name: Ejecutar suite aislada
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p resultados
+          run_test() {
+            local script="$1" marker="$2"
+            php -l "tests/$script.php"
+            php "tests/$script.php" | tee "resultados/$script.log"
+            grep -Fx "$marker" "resultados/$script.log"
+          }
+          create_db() {
+            export DB_DATABASE="rutahyd_v109${1}_ci"
+            php -r '$db=getenv("DB_DATABASE"); if(!preg_match("/^rutahyd_v109e[a-z0-9]+_ci$/D",$db)||getenv("DB_HOST")!=="127.0.0.1")exit(1); $pdo=new PDO("mysql:host=127.0.0.1;port=3306",getenv("DB_USERNAME"),getenv("DB_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]); $pdo->exec("CREATE DATABASE IF NOT EXISTS `".$db."` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          }
+          create_db e2b1
+          run_test lector_reserva_v109e2b1 V109E2B1_LECTOR_RESERVAS_OK
+          create_db e2b2
+          run_test reserva_solicitud_v109e2b2 V109E2B2_SOLICITUDES_OK
+          create_db e3a
+          run_test reserva_aprobacion_v109e3a V109E3A_APROBACION_OK
+          create_db e3b1
+          run_test comprometido_reservas_v109e3b1 V109E3B1_COMPROMETIDO_OK
+          create_db e3b2
+          run_test reserva_confirmacion_v109e3b2 V109E3B2_CONFIRMACION_OK
+          create_db e4a
+          run_test reserva_liberacion_v109e4a V109E4A_LIBERACION_OK
+          create_db e4b
+          run_test reserva_anulacion_vencimiento_v109e4b V109E4B_ANULACION_VENCIMIENTO_OK
+          create_db e4c2b
+          run_test lector_consumo_reserva_v109e4c2b V109E4C2B_LECTOR_CONSUMO_OK
+          create_db e5a
+          run_test reserva_consultas_v109e5a V109E5A_CONSULTAS_OK
+          create_db e5b2
+          run_test reserva_pdf_v109e5b2 V109E5B2_PDF_RESERVA_OK
+          create_db e6a
+          run_test reserva_integracion_v109e6a V109E6A_BARRERAS_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109e-pruebas-mariadb
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn
+  paquete:
+    name: Revisar delta fullstack y empaquetar sin publicar
+    needs: [sqlite, mariadb]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BACKEND_CANDIDATO }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Comprobar cambios y empaquetar lista cerrada
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          git merge-base --is-ancestor "$BACKEND_BASE" "$BACKEND_CANDIDATO"
+          git clone -q --no-checkout https://github.com/msanzana/rutahyd2front.git "$RUNNER_TEMP/rutahd-front"
+          git -C "$RUNNER_TEMP/rutahd-front" fetch origin "$FRONTEND_CANDIDATO" "$FRONTEND_BASE"
+          git -C "$RUNNER_TEMP/rutahd-front" merge-base --is-ancestor "$FRONTEND_BASE" "$FRONTEND_CANDIDATO"
+          mkdir -p paquete/candidato/{backend,frontend} paquete/referencia/{backend,frontend}
+          backend=(
+            app/Http/Controllers/AnulacionesReservaControlador.php
+            app/Http/Controllers/LiberacionesReservaControlador.php
+            app/Http/Controllers/ReservasConsultasControlador.php
+            app/Http/Controllers/ReservasInventarioControlador.php
+            app/Http/Controllers/VencimientosReservaControlador.php
+            app/Http/Middleware/AutorizarReservas.php
+            app/Services/ComprobanteReservaPdf.php
+            app/Services/ConciliadorComprometidoReservas.php
+            app/Services/LectorSaldoReservaInventario.php
+            app/Services/PlanConsumoReserva.php
+            app/Services/PlanReservaInventario.php
+            app/Services/ReferenciaDespachoReserva.php
+            app/Services/SaldoReservaInventario.php
+            config/reservas.php
+            routes/api.php
+          )
+          frontend=(
+            assets/js/app-produccion.js
+            assets/js/catalogos-api.js
+            assets/js/inventario-v104.js
+            index.html
+          )
+          for p in "${backend[@]}"; do
+            mkdir -p "paquete/candidato/backend/$(dirname "$p")" "paquete/referencia/backend/$(dirname "$p")"
+            git show "$BACKEND_CANDIDATO:$p" > "paquete/candidato/backend/$p"
+            php -l "paquete/candidato/backend/$p"
+            if git cat-file -e "$BACKEND_BASE:$p" 2>/dev/null; then git show "$BACKEND_BASE:$p" > "paquete/referencia/backend/$p"; fi
+          done
+          for p in "${frontend[@]}"; do
+            mkdir -p "paquete/candidato/frontend/$(dirname "$p")" "paquete/referencia/frontend/$(dirname "$p")"
+            git -C "$RUNNER_TEMP/rutahd-front" show "$FRONTEND_CANDIDATO:$p" > "paquete/candidato/frontend/$p"
+            git -C "$RUNNER_TEMP/rutahd-front" show "$FRONTEND_BASE:$p" > "paquete/referencia/frontend/$p"
+            if [[ "$p" == *.js ]]; then node --check "paquete/candidato/frontend/$p"; fi
+          done
+          php -r '$c=require "paquete/candidato/backend/config/reservas.php"; if(count($c)!==20)exit(1); foreach($c as $v)if($v!==false&&$v!==null)exit(1);'
+          php -r '$c=require "config/conteos.php"; if($c["escrituras"]!==false||$c["estado_confirmado"]!==null||$c["estado_anulado"]!==null||$c["alcance_selectivo_verificado"]!==false||$c["conteo_ciego_verificado"]!==false)exit(1);'
+          php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
+          test "$(find paquete/candidato/backend -type f | wc -l)" -eq 15
+          test "$(find paquete/candidato/frontend -type f | wc -l)" -eq 4
+          test "$(find paquete/referencia -type f | wc -l)" -eq 5
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          old=Path('paquete/referencia/backend/routes/api.php').read_text().splitlines()
+          new=Path('paquete/candidato/backend/routes/api.php').read_text().splitlines()
+          it=iter(new)
+          assert all(any(x==line for x in it) for line in old), 'Ruta previa eliminada o modificada'
+          assert len(new)-len(old)==20, 'Delta de rutas inesperado'
+          print('RUTAS ANTERIORES PRESERVADAS; DELTA DE 20 LINEAS')
+          PY
+          printf '%s\n' 'V109E6B: CANDIDATO DE REVISION, NO PUBLICAR DIRECTAMENTE' "Backend: $BACKEND_CANDIDATO" "Frontend: $FRONTEND_CANDIDATO" "Referencia backend GitHub: $BACKEND_BASE" "Referencia frontend GitHub: $FRONTEND_BASE" '15 backend, 4 frontend. Sin DDL, sin .env, sin vendor, sin escrituras productivas.' 'Referencias GitHub no equivalen a produccion: reconciliar routes/api.php e index.html contra V109D6C publicado.' 'Reservas, PDF y escrituras deshabilitados. No habilitar consumo ni segunda sucursal.' 'Pruebas visuales y HTTP autenticado pendientes.' > paquete/ESTADO.txt
+          (
+            cd paquete
+            find candidato referencia -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rutahd-v109e6b-paquete-revision
+          path: paquete/
+          retention-days: 30
+          if-no-files-found: error

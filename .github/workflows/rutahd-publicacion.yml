@@ -24,6 +24,20 @@ on:
         type: string
         default: 'bb3180722da670a07ab3501e43b53aeca9efac8a0741f206eb98a8a8679f8f26'
 
+      modo:
+        description: 'Verificar sin escritura o publicar V109D6C'
+        required: true
+        type: choice
+        options:
+          - verificar
+          - publicar
+        default: verificar
+      confirmacion:
+        description: 'Para publicar escribir PUBLICAR-V109D6C; vacio para verificar'
+        required: false
+        type: string
+        default: ''
+
 permissions:
   contents: read
   actions: read
@@ -34,15 +48,17 @@ concurrency:
 
 jobs:
   validacion:
-    name: PUB06B-R1 - Renovar clave y generar respaldo cifrado sin publicar
+    name: PUB07 - Verificacion final y publicacion autorizada V109D6C
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     if: github.ref == 'refs/heads/main'
     env:
       VERSION: ${{ inputs.version }}
       SOURCE_RUN: ${{ inputs.run_id }}
       ARTIFACT_ID: ${{ inputs.artifact_id }}
       EXPECTED_SHA: ${{ inputs.sha256 }}
+      MODO: ${{ inputs.modo }}
+      CONFIRMACION: ${{ inputs.confirmacion }}
     steps:
       - name: Comprobar parametros y origen del artefacto
         env:
@@ -55,6 +71,12 @@ jobs:
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           [[ "$EXPECTED_SHA" =~ ^[a-fA-F0-9]{64}$ ]]
           test "$GITHUB_REPOSITORY" = 'msanzana/rutahyd2'
+          test "$VERSION:$SOURCE_RUN:$ARTIFACT_ID:${EXPECTED_SHA,,}" = 'V109D6C:45927132714:15166647801:bb3180722da670a07ab3501e43b53aeca9efac8a0741f206eb98a8a8679f8f26'
+          if [[ "$MODO" == publicar ]]; then
+            test "$CONFIRMACION" = PUBLICAR-V109D6C
+          else
+            test "$MODO" = verificar && test -z "$CONFIRMACION"
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
           python3 - <<'PY'
@@ -214,12 +236,65 @@ jobs:
           run-id: 45885877592
           github-token: ${{ github.token }}
           path: historico-v108d
+      - name: Obtener evidencia de respaldo recuperado por el titular
+        uses: actions/download-artifact@v4
+        with:
+          name: rutahd-pub06b-r1-V109D6C-46124730824
+          run-id: 46124730824
+          github-token: ${{ github.token }}
+          path: respaldo-verificado
       - name: Preparar servidor FTPS local de ensayo
         shell: bash
         run: |
           set -euo pipefail
           python3 -m venv --system-site-packages "$RUNNER_TEMP/pub06-venv"
           "$RUNNER_TEMP/pub06-venv/bin/python" -m pip install --disable-pip-version-check 'pyftpdlib==2.0.1' 'pyOpenSSL==25.1.0'
+      - name: Preparar comprobacion HTTPS con navegador real
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          npm install --prefix "$RUNNER_TEMP/pub07-browser" --no-audit --no-fund playwright-core@1.56.1
+          cat > "$RUNNER_TEMP/pub07-http.cjs" <<'JS'
+          const { chromium } = require(process.env.RUNNER_TEMP + '/pub07-browser/node_modules/playwright-core');
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const { execFileSync } = require('node:child_process');
+          const origin = 'https://rutahyd2.free.nf';
+          const phase = process.argv[2];
+          const plan = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).plan;
+          const hash = x => crypto.createHash('sha256').update(x).digest('hex');
+          async function main() {
+            if (!['antes','despues','restaurado'].includes(phase)) throw Error('fase no permitida');
+            const exe = execFileSync('which', ['google-chrome'], {encoding:'utf8'}).trim();
+            const browser = await chromium.launch({executablePath:exe, headless:true});
+            try {
+              const ctx = await browser.newContext({ignoreHTTPSErrors:false, serviceWorkers:'block'});
+              const page = await ctx.newPage();
+              // Normal navigation only; allow hosting's browser page to finish normally.
+              await page.goto(origin+'/', {waitUntil:'domcontentloaded',timeout:25000});
+              const visit = async (path, status, json=false) => {
+                const response = await page.goto(origin+path+(path.includes('?')?'&':'?')+'pub07='+process.env.GITHUB_RUN_ID+'-'+phase, {waitUntil:'domcontentloaded',timeout:25000});
+                if (!response || new URL(response.url()).origin!==origin || response.status()!==status) throw Error('HTTP no conforme: '+path);
+                if(json) { const j=JSON.parse(await response.text()); if(j.estado!=='disponible'||j.version!=='v2-es') throw Error('Estado API no conforme'); }
+                console.log('HTTP_OK '+phase+' '+path+' '+status);
+              };
+              await visit('/api/v1/estado',200,true);
+              for (const p of ['/api/v1/contexto-sucursal','/api/v1/ordenes-compra','/api/v1/inventario/ajustes-rapidos']) await visit(p,401);
+              if(phase==='despues') for (const p of ['/api/v1/inventario/ajustes','/api/v1/inventario/traspasos','/api/v1/inventario/conteos']) await visit(p,401);
+              // Validate the actual published frontend bytes served over HTTPS, not just FTP.
+              for(const r of plan.filter(r=>r.path.startsWith('frontend/'))) {
+                const expected=phase==='despues'?r.after_sha256:r.before_sha256;
+                if(expected===null) continue;
+                const path='/'+r.path.slice('frontend/'.length);
+                const resp=await ctx.request.get(origin+path+'?pub07='+process.env.GITHUB_RUN_ID+'-'+phase,{timeout:25000, maxRedirects:0});
+                if(resp.status()!==200||hash(await resp.body())!==expected) throw Error('Bytes HTTP no conformes: '+path);
+                console.log('FRONT_HTTP_OK '+phase+' '+path);
+              }
+            } finally { await browser.close(); }
+          }
+          main().catch(e=>{console.error('PUB07_HTTP_ERROR '+e.message);process.exitCode=1;});
+          JS
       - name: Preflight FTPS de solo lectura y respaldo cifrado
         env:
           FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
@@ -228,7 +303,7 @@ jobs:
           set -euo pipefail
           set +x
           umask 077
-          "$RUNNER_TEMP/pub06-venv/bin/python" - <<'PY'
+          cat > "$RUNNER_TEMP/pub07-preflight.py" <<'PY'
           import ftplib, ssl, os, io, hashlib, json, zipfile, posixpath, base64, secrets
           from pathlib import Path
           from cryptography.hazmat.primitives import hashes, serialization
@@ -698,6 +773,16 @@ jobs:
                   print('PUB05_SIMULACION_OK archivos='+str(len(plan))+' fallos_inyectados='+str(tests))
                   isolated_tests=exercise_isolated_ftps(plan,initial,targets)
                   print('PUB06A_FTPS_LOCAL_OK archivos='+str(len(plan))+' restauraciones='+str(isolated_tests))
+              # The user verified decryptability of this precise earlier backup. Compare the current plan and protections.
+              recovered=Path('respaldo-verificado')
+              envelope=json.loads((recovered/'respaldo.cifrado.json').read_text())
+              previous=json.loads((recovered/'resultado.json').read_text())
+              need(envelope['zip_sha256']=='12120ca85c1a0dc7f5afaeeffeabf95495faa94f1c2857387d779548d66fece5','Respaldo recuperado distinto')
+              need(envelope['public_key_sha256']==key_fingerprint,'Clave recuperada distinta')
+              need(sha((recovered/'respaldo.cifrado.json').read_bytes())==previous['encrypted_sha256'],'Artefacto previo inconsistente')
+              need(previous['preflight_run']=='46124730824' and previous['blockers']==[],'Evidencia previa incorrecta')
+              need(plan==previous['plan'] and len(plan)==29,'Plan cambio desde respaldo recuperado; detener y verificar nuevo respaldo')
+              need(dependencies==previous['dependencies'],'Dependencias cambiaron')
               metadata['plan']=plan
               metadata['local_rollback_cases']=tests
               metadata['isolated_ftps_rollback_cases']=isolated_tests
@@ -712,15 +797,23 @@ jobs:
                             encrypted_sha256=sha((out / 'respaldo.cifrado.json').read_bytes()))
               (out / 'resultado.json').write_text(json.dumps(status, indent=2), encoding='utf-8')
               print('Respaldo cifrado generado. Divergencias:', len(blockers))
+              stage=Path(os.environ['RUNNER_TEMP'])/'pub07-private'
+              stage.mkdir(mode=0o700,exist_ok=False)
+              for name,data in blobs.items():
+                  p=stage/'originales'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+              for name,data in targets.items():
+                  p=stage/'objetivos'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+              (stage/'entries.json').write_text(json.dumps(items))
           PY
+          "$RUNNER_TEMP/pub06-venv/bin/python" "$RUNNER_TEMP/pub07-preflight.py"
       - name: Conservar respaldo cifrado y resultado de preflight
         uses: actions/upload-artifact@v4
         with:
-          name: rutahd-pub06b-r1-${{ inputs.version }}-${{ github.run_id }}
+          name: rutahd-pub07-respaldo-${{ inputs.version }}-${{ github.run_id }}
           path: respaldo-pub04/
           retention-days: 30
           if-no-files-found: error
-      - name: Evaluar preflight sin autorizar publicacion
+      - name: Evaluar preflight y exigir respaldo durable
         shell: bash
         run: |
           set -euo pipefail
@@ -729,7 +822,7 @@ jobs:
           from pathlib import Path
           r=json.loads(Path('respaldo-pub04/resultado.json').read_text())
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
-              f.write('\n## PUB06B-R1 — Renovacion de clave y respaldo cifrado\n')
+              f.write('\n## PUB07 — Preflight y respaldo previo\n')
               for name in ('candidates','existing','absent','encrypted_sha256','public_key_sha256'):
                   f.write(f'- {name}: {r[name]}\n')
               f.write(f'- Divergencias: {len(r["blockers"])}\n')
@@ -743,8 +836,127 @@ jobs:
               f.write(f'- Archivos planificados: {len(r.get("plan", []))}\n')
               f.write(f'- Restauraciones simuladas en memoria: {r.get("local_rollback_cases", 0)}\n')
               f.write(f'- Restauraciones por FTPS local: {r.get("isolated_ftps_rollback_cases", 0)}\n')
-              f.write('- InfinityFree: solo lectura. STOR y DELE exclusivamente en loopback TLS del runner. Sin DDL ni subida productiva.\n')
-              f.write('- Pendientes: DDL/atribucion, dependencias instaladas y runtime, llave privada, restauracion real y autorizacion de escritura.\n')
+              f.write('- Preflight: solo lectura. Respaldo antes de cualquier escritura.\n')
+              f.write('- DDL49, atribucion y recuperacion anterior acreditados; aun falta aceptacion autenticada y funcional.\n')
           if r['blockers']:
               raise SystemExit('Preflight detenido por divergencias. Respaldo cifrado conservado.')
           PY
+      - name: Comprobar HTTPS y ejecutar solo el modo autorizado
+        env:
+          FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/pub07-transaction.py" <<'PY'
+          import ftplib, ssl, os, io, json, subprocess, signal, importlib.util
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('preflight',Path(os.environ['RUNNER_TEMP'])/'pub07-preflight.py')
+          p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
+
+          def check(ok,msg):
+              if not ok: raise RuntimeError(msg)
+
+          def digest(data): return None if data is None else p.sha(data)
+
+          def transact(rows, originals, targets, connect, read, write, verify, http, report):
+              attempted=[]
+              try:
+                  with connect() as ftp:
+                      verify(ftp,originals)
+                      for row in rows:
+                          name=row['path']
+                          if row['action']=='sin_cambios': continue
+                          check(read(ftp,row)==originals[name], 'Archivo cambio antes de STOR: '+name)
+                          attempted.append(row) # record before STOR: partial writes also roll back
+                          write(ftp,row,targets[name]);check(read(ftp,row)==targets[name], 'Cotejo STOR fallo: '+name)
+                          print('PUBLICADO_BYTES_OK '+name,flush=True)
+                      verify(ftp,targets)
+                  http('despues')
+                  report('PUBLICADO_TECNICAMENTE_PENDIENTE_ACEPTACION',len(attempted))
+              except BaseException:
+                  if not attempted:
+                      report('BLOQUEADO_SIN_ESCRITURAS',0);raise
+                  errors=[]
+                  for row in reversed(attempted):
+                      name=row['path']
+                      try:
+                          with connect() as ftp:
+                              current=read(ftp,row);old=originals[name];new=targets[name]
+                              # FTP STOR may have left an empty/truncated prefix. Do not overwrite unrelated changes.
+                              check(current==old or current==new or (current is not None and new.startswith(current)) or current is None, 'Cambio externo inesperado: '+name)
+                              if current!=old: write(ftp,row,old)
+                              check(read(ftp,row)==old,'Rollback bytes fallo: '+name)
+                              print('ROLLBACK_BYTES_OK '+name,flush=True)
+                      except BaseException: errors.append(name)
+                  try:
+                      with connect() as ftp: verify(ftp,originals)
+                  except BaseException: errors.append('cotejo_final_ftps')
+                  try: http('restaurado')
+                  except BaseException: errors.append('cotejo_final_https')
+                  report('ROLLBACK_INCOMPLETO_REQUIERE_INTERVENCION' if errors else 'ROLLBACK_VERIFICADO',len(attempted),errors)
+                  raise RuntimeError('Publicacion detenida; consultar estado de rollback') from None
+
+          def main():
+              stage=Path(os.environ['RUNNER_TEMP'])/'pub07-private'
+              status=Path('respaldo-pub04/resultado.json'); r=json.loads(status.read_text());rows=r['plan']
+              entries=json.loads((stage/'entries.json').read_text());guards=[e for e in entries if e.get('protected')]
+              check(not r['blockers'] and len(rows)==29 and len(guards)==2,'Preflight no conforme')
+              check(p.sha(Path('respaldo-pub04/respaldo.cifrado.json').read_bytes())==r['encrypted_sha256'],'Respaldo cambio')
+              originals={};targets={}
+              for row in rows:
+                  name=row['path'];area,relative=name.split('/',1)
+                  check(area in {'backend','frontend'} and '..' not in relative.split('/') and row['remote']==('/htdocs/api-v2/' if area=='backend' else '/htdocs/')+relative,'Ruta inesperada')
+                  source=stage/'originales'/'archivos'/name
+                  originals[name]=source.read_bytes() if source.is_file() else None
+                  targets[name]=(stage/'objetivos'/name).read_bytes()
+                  check(digest(originals[name])==row['before_sha256'] and digest(targets[name])==row['after_sha256'],'Bytes de plan no conformes')
+              guard_bytes={e['path']:(stage/'originales'/'protecciones'/e['path']).read_bytes() for e in guards}
+              check(all(digest(guard_bytes[e['path']])==e['sha256'] for e in guards),'Guardas no coinciden')
+              def connect():
+                  f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=45)
+                  try:
+                      f.connect('ftpupload.net',21);f.login('if0_43460400',os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True);return f
+                  except BaseException: f.close();raise
+              def read(f,row): return p.ReadOnlyFTP(f).read(row['remote'],allow_absent=True)
+              def write(f,row,data):
+                  check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109D6C','Escritura no autorizada')
+                  check(f.host=='ftpupload.net' and f.port==21 and isinstance(f.sock,ssl.SSLSocket) and f._prot_p,'FTPS no protegido')
+                  check(row in rows and row['action']!='sin_cambios','Ruta no autorizada')
+                  if data is None:
+                      if read(f,row) is not None: f.delete(row['remote'])
+                  else: f.storbinary('STOR '+row['remote'],io.BytesIO(data))
+              def verify(f,expected):
+                  for row in rows: check(read(f,row)==expected[row['path']], 'Cotejo de archivos fallo: '+row['path'])
+                  for e in guards: check(read(f,e)==guard_bytes[e['path']],'Proteccion cambio')
+                  check(p.audit_dependencies(p.ReadOnlyFTP(f))==r['dependencies'],'Dependencias cambiaron')
+              def http(phase):
+                  subprocess.run(['node',str(Path(os.environ['RUNNER_TEMP'])/'pub07-http.cjs'),phase,str(status)],check=True,timeout=300)
+              def report(state,n,errors=None):
+                  result={'estado':state,'archivos_intentados':n,'errores':errors or [],'run_id':os.environ['GITHUB_RUN_ID']}
+                  Path('resultado-pub07.json').write_text(json.dumps(result,indent=2));print('PUB07 '+json.dumps(result),flush=True)
+                  with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write('\n## PUB07 resultado\n- '+state+'\n- Archivos intentados: '+str(n)+'\n')
+              # Fail closed if ordinary HTTPS from runner is blocked. No production writes until this succeeds.
+              http('antes')
+              with connect() as ftp: verify(ftp,originals)
+              if os.environ['MODO']=='verificar': report('LISTO_PARA_PUBLICACION_EXPLICITA',0);return
+              check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109D6C','Autorizacion invalida')
+              transact(rows,originals,targets,connect,read,write,verify,http,report)
+          if __name__=='__main__':
+              def interrupted(signum,frame): raise RuntimeError('Interrupcion solicitada')
+              signal.signal(signal.SIGTERM,interrupted)
+              main()
+          PY
+          "$RUNNER_TEMP/pub06-venv/bin/python" "$RUNNER_TEMP/pub07-transaction.py"
+      - name: Conservar resultado de publicacion sin datos privados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rutahd-pub07-resultado-${{ github.run_id }}
+          path: resultado-pub07.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Retirar archivos temporales privados del runner
+        if: always()
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/pub07-private"

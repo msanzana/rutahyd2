@@ -5,32 +5,47 @@ namespace App\Http\Controllers;
 use App\Services\ContextoCompras;
 use App\Services\PlanDevolucionInventario;
 use App\Services\ReferenciaDevolucionCompra;
+use App\Services\ReferenciaDevolucionDespacho;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
-/** V109G4A: devolución simple a proveedor, motivo 605, CPP vigente.
+/** V109G4B: devoluciones simples 601/602/605/606, según contratos explícitos.
  * Candidato sin rutas; requiere contratos, permisos y aislamiento antes de habilitar.
  */
 final class DevolucionesInventarioControlador extends AjustesGeneralesControlador
 {
-    public static function habilitado(): bool {
-        $c=config('devoluciones.contratos',[])[605]??null;
+    private static function motivosHabilitados(): array {
         $doc=config('devoluciones.tipo_documento_interno');
-        return config('devoluciones.escrituras')===true&&config('devoluciones.historial_verificado')===true
+        if(!(config('devoluciones.escrituras')===true&&config('devoluciones.historial_verificado')===true
             &&config('devoluciones.referencias_verificadas')===true&&config('devoluciones.integracion_comercial_verificada')===true
             &&config('devoluciones.aislamiento_verificado')===true&&config('devoluciones.clase_operacion')==='AJUSTE'
-            &&is_int($doc)&&$doc>0&&is_array($c)&&is_string($c['regla']??null)&&array_key_exists('indicador',$c)
-            &&(config('devoluciones.origenes_verificados',[])[605]['origen']??null)==='COMPRA_DISPONIBLE';
+            &&is_int($doc)&&$doc>0))return [];
+        $out=[];
+        foreach([601,602,605,606] as $code){
+            $c=config('devoluciones.contratos',[])[$code]??null;
+            $entrada=in_array($code,[601,606],true);
+            $origen=$entrada?'DESPACHO_RESERVA_712':'COMPRA_DISPONIBLE';
+            if(!is_array($c)||!is_string($c['regla']??null)||!preg_match('/^[A-Z_]+$/D',$c['regla'])
+                ||!array_key_exists('indicador',$c)||($c['indicador']!==null&&(!is_int($c['indicador'])||$c['indicador']<=0))
+                ||($code!==605&&$c['indicador']!==7)
+                ||(config('devoluciones.origenes_verificados',[])[$code]['origen']??null)!==$origen)continue;
+            if($code===602&&($c['valorizacion']??null)!=='ESPECIFICA_CPP_RESIDUAL')continue;
+            if($entrada&&(($c['valorizacion']??null)!=='HISTORICO_CPP_PONDERADO'||!ReferenciaDevolucionDespacho::habilitado()))continue;
+            $out[]=$code;
+        }
+        return $out;
     }
+    public static function habilitado(): bool {return self::motivosHabilitados()!==[];}
     public function capacidades(Request $r){
-        $enabled=self::habilitado();
+        $codes=self::motivosHabilitados();$enabled=$codes!==[];
         if($enabled)DB::transaction(fn()=>app(ContextoCompras::class)->resolver($r,true),3);
-        return response()->json(['habilitado'=>$enabled,'motivos'=>$enabled?[605]:[],'mixto'=>false])->header('Cache-Control','private, no-store');
+        return response()->json(['habilitado'=>$enabled,'motivos'=>$codes,'mixto'=>false])->header('Cache-Control','private, no-store');
     }
     protected function codigos(): array {
-        abort_unless(self::habilitado(),409,'Devoluciones todavía no habilitadas.');
-        return [605];
+        $codes=self::motivosHabilitados();
+        abort_unless($codes!==[],409,'Devoluciones todavía no habilitadas.');
+        return $codes;
     }
     protected function prefijo(): string {return 'DEV-';}
     protected function reglas(): array {
@@ -41,14 +56,19 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
         return BigDecimal::of($v)->toScale(8);
     }
     protected function evaluar(array $v,int $sid,?int $propia=null): array {
-        $this->codigos();
-        abort_unless(DB::transactionLevel()>0&&(int)$v['motivo_codigo']===605,409,'Motivo no habilitado.');
-        $x=(new ReferenciaDevolucionCompra())->verificar((int)$v['kardex_id'],$sid,605,$propia);
+        $code=(int)$v['motivo_codigo'];
+        abort_unless(DB::transactionLevel()>0&&in_array($code,$this->codigos(),true),409,'Motivo no habilitado.');
+        $entrada=in_array($code,[601,606],true);
+        $x=$entrada?(new ReferenciaDevolucionDespacho())->verificar((int)$v['kardex_id'],$sid,$code,$propia)
+            :(new ReferenciaDevolucionCompra())->verificar((int)$v['kardex_id'],$sid,$code,$propia);
+        if($entrada){
+            $x['tipo_documento_id']=$x['referencia_tipo_documento_id'];$x['folio']=$x['referencia_folio'];
+        }
         $pid=$x['producto_id'];$bid=$x['bodega_id'];
         abort_unless($pid===(int)$v['producto_id']&&$bid===(int)$v['bodega_id']&&($x['historial']['historial_acreditado']??false)===true,409,'Origen o historial no acreditado.');
         $m=DB::table('inventario_motivos as m')->join('inventario_grupos_motivos as g','g.id','=','m.grupo_id')
-            ->join('inventario_tipos_movimiento as t','t.id','=','m.tipo_movimiento_id')->where('m.codigo',605)
-            ->where('m.activo',1)->where('g.activo',1)->where('t.activo',1)->where('t.codigo','SALIDA')
+            ->join('inventario_tipos_movimiento as t','t.id','=','m.tipo_movimiento_id')->where('m.codigo',$code)
+            ->where('m.activo',1)->where('g.activo',1)->where('t.activo',1)->where('t.codigo',$entrada?'ENTRADA':'SALIDA')
             ->select('m.*','g.codigo as grupo_codigo','t.naturaleza')->lockForUpdate()->first();
         abort_unless($m,409,'Motivo no disponible.');
         $p=DB::table('productos')->where('id',$pid)->where('activo',1)->lockForUpdate()->first();
@@ -69,8 +89,8 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
         $original=$this->decimal($x['cantidad_original']);$used=$original->minus($this->decimal($available));
         abort_unless(!$used->isNegative(),409,'Saldo de referencia incoherente.');
         $plan=(new PlanDevolucionInventario())->calcular($m,config('devoluciones.contratos'),$v['cantidad'],$stock,
-            (string)$this->decimal($p->costo_promedio_ponderado),(string)$base,(string)$original,(string)$used);
-        $plan=$plan+$plan['lineas']['salida'];
+            (string)$this->decimal($p->costo_promedio_ponderado),(string)$base,(string)$original,(string)$used,$entrada?$x['costo_historico']:($code===602?$x['costo_especifico']:null));
+        $plan=$plan+$plan['lineas'][$entrada?'entrada':'salida'];
         $plan['referencia_kardex_id']=$x['referencia_kardex_id'];$plan['referencia_tipo_documento_id']=$x['tipo_documento_id'];
         $plan['referencia_folio']=$x['folio'];
         if($propia!==null){
@@ -89,7 +109,7 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
     protected function solicitudGuardada(object $o,object $l): array {
         abort_unless((int)$o->referencia_kardex_id>0&&(int)$o->referencia_kardex_id===(int)$l->kardex_referencia_id
             &&(int)$o->referencia_tipo_documento_id>0&&is_string($o->referencia_folio)&&trim($o->referencia_folio)!=='',409,'Referencia guardada inconsistente.');
-        return ['motivo_codigo'=>605,'producto_id'=>$l->producto_id,'bodega_id'=>$l->bodega_id,'cantidad'=>(string)$l->cantidad,'kardex_id'=>$o->referencia_kardex_id];
+        return ['motivo_codigo'=>(int)$o->motivo_codigo_snapshot,'producto_id'=>$l->producto_id,'bodega_id'=>$l->bodega_id,'cantidad'=>(string)$l->cantidad,'kardex_id'=>$o->referencia_kardex_id];
     }
     protected function verificarTributario(object $o,array $plan): void {
         abort_unless($o->revision_tributaria==='PENDIENTE'&&$o->evaluacion_aviso_sii==='NO_APLICA',409,'Estado tributario inconsistente.');
@@ -97,15 +117,20 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
     protected function verificarConfirmador(object $o,int $uid): void {
         abort_unless((int)$o->aprobado_por===$uid&&(int)$o->creado_por!==$uid,409,'Confirma el aprobador independiente.');
     }
-    protected function tipoKardex(object $o): int {return 2;}
+    protected function tipoKardex(object $o): int {return in_array((int)$o->motivo_codigo_snapshot,[601,606],true)?1:2;}
     protected function documentoKardex(object $o): ?int {
         $doc=config('devoluciones.tipo_documento_interno');
         abort_unless(is_int($doc)&&$doc>0&&DB::table('tipo_documentos')->where('id',$doc)->where('activo',1)->where('familia','INTERNO')->where('codigo_sii',0)->exists(),409,'Documento interno no acreditado.');
         return $doc;
     }
     protected function aplicarCpp(object $p,array $plan): void {
-        abort_unless($this->decimal($p->costo_promedio_ponderado)->isEqualTo($plan['cpp_anterior'])
-            &&BigDecimal::of($plan['cpp_actual'])->isEqualTo($plan['cpp_anterior']),409,'CPP vigente no conservado.');
+        abort_unless($this->decimal($p->costo_promedio_ponderado)->isEqualTo($plan['cpp_anterior']),409,'CPP previo inconsistente.');
+        if($plan['politica_cpp']==='VIGENTE'){
+            abort_unless(BigDecimal::of($plan['cpp_actual'])->isEqualTo($plan['cpp_anterior']),409,'CPP vigente no conservado.');
+        }else{
+            abort_unless(in_array($plan['politica_cpp'],['HISTORICO','ESPECIFICA'],true),409,'Política no soportada.');
+            DB::table('productos')->where('id',$p->id)->update(['costo_promedio_ponderado'=>$plan['cpp_actual']]);
+        }
     }
-    protected function mensajeConfirmacion(): string {return 'Devolución física confirmada a CPP vigente; revisión tributaria pendiente. No emite DTE.';}
+    protected function mensajeConfirmacion(): string {return 'Devolución física confirmada según política de CPP; revisión tributaria pendiente. No emite DTE.';}
 }

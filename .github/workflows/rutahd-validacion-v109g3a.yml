@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Validacion focalizada V109G3B2B1
+name: Ruta H&D - Validacion focalizada V109G3B2B2
 on:
   workflow_dispatch:
 permissions:
@@ -8,8 +8,8 @@ concurrency:
   group: rutahd-validacion-v109g3a
   cancel-in-progress: false
 env:
-  BACKEND_CANDIDATO: '83c56a0b96e9f5b1b864950a95f7b14b3fe84554'
-  BACKEND_BASE: '402f99d69615bdcdf743d5c54e74c3995bee67a9'
+  BACKEND_CANDIDATO: '9987d0748c24e59e849482bc8eaf9e49ff2d17d6'
+  BACKEND_BASE: '83c56a0b96e9f5b1b864950a95f7b14b3fe84554'
   APP_ENV: testing
   APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
   CACHE_STORE: array
@@ -19,7 +19,7 @@ env:
 
 jobs:
   revision:
-    name: V109G3B2B1 - Delta y seguridad
+    name: V109G3B2B2 - Delta y seguridad
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -48,8 +48,8 @@ jobs:
           mkdir -p resultados
 
           printf '%s\n' \
-            'app/Services/VerificadorDetalleDevolucion.php' \
-            'tests/verificador_detalle_devolucion_v109g3b2b1.php' \
+            'app/Services/LectorEvidenciaDevolucion.php' \
+            'tests/lector_evidencia_devolucion_v109g3b2b2.php' \
             | sort > "$RUNNER_TEMP/esperados.txt"
 
           git diff --name-only \
@@ -65,7 +65,7 @@ jobs:
             php -l "$p"
           done < resultados/delta.txt
 
-          echo V109G3B2B1_DELTA_OK
+          echo V109G3B2B2_DELTA_OK
 
       - name: Verificar restricciones de seguridad
         shell: bash
@@ -86,17 +86,17 @@ jobs:
 
           php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
 
-          echo V109G3B2B1_GUARDAS_OK
+          echo V109G3B2B2_GUARDAS_OK
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g3b2b1-revision
+          name: rutahd-v109g3b2b2-revision
           path: resultados/
           retention-days: 30
           if-no-files-found: error
 
   sqlite:
-    name: V109G3B2B1 - SQLite aislado
+    name: V109G3B2B2 - SQLite aislado
     needs: [revision]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -117,7 +117,7 @@ jobs:
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
 
-      - name: Ejecutar exclusivamente prueba nueva
+      - name: Ejecutar prueba nueva de integracion
         shell: bash
         run: |
           set -euo pipefail
@@ -133,23 +133,23 @@ jobs:
 
           mkdir -p resultados
 
-          php tests/verificador_detalle_devolucion_v109g3b2b1.php \
-            | tee resultados/detalle.log
+          php tests/lector_evidencia_devolucion_v109g3b2b2.php \
+            | tee resultados/evidencia.log
 
           grep -Fx \
-            V109G3B2B1_DETALLE_OK \
-            resultados/detalle.log
+            V109G3B2B2_EVIDENCIA_OK \
+            resultados/evidencia.log
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g3b2b1-sqlite
+          name: rutahd-v109g3b2b2-sqlite
           path: resultados/
           retention-days: 30
           if-no-files-found: warn
 
   mariadb:
-    name: V109G3B2B1 - MariaDB aislado
+    name: V109G3B2B2 - MariaDB aislado
     needs: [revision]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -160,13 +160,11 @@ jobs:
         env:
           MARIADB_ROOT_PASSWORD: temporal_ci_solamente
           MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109g3b2b1_ci
+          MARIADB_DATABASE: rutahyd_v109g3b2b2_ci
         ports: ['3306:3306']
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
+          --health-interval=5s --health-timeout=5s --health-retries=20
 
     env:
       DB_CONNECTION: mysql
@@ -174,7 +172,7 @@ jobs:
       DB_PORT: '3306'
       DB_USERNAME: root
       DB_PASSWORD: temporal_ci_solamente
-      DB_DATABASE: rutahyd_v109g3b2b1_ci
+      DB_DATABASE: rutahyd_v109g3b2b2_ci
 
     steps:
       - uses: actions/checkout@v4
@@ -198,9 +196,9 @@ jobs:
           test "$DB_CONNECTION" = mysql
           test "$DB_HOST" = 127.0.0.1
           test "$DB_PORT" = 3306
-          test "$DB_DATABASE" = rutahyd_v109g3b2b1_ci
+          test "$DB_DATABASE" = rutahyd_v109g3b2b2_ci
 
-      - name: Ejecutar exclusivamente prueba nueva
+      - name: Ejecutar prueba nueva de integracion
         shell: bash
         run: |
           set -euo pipefail
@@ -212,23 +210,23 @@ jobs:
 
           mkdir -p resultados
 
-          php tests/verificador_detalle_devolucion_v109g3b2b1.php \
-            | tee resultados/detalle.log
+          php tests/lector_evidencia_devolucion_v109g3b2b2.php \
+            | tee resultados/evidencia.log
 
           grep -Fx \
-            V109G3B2B1_DETALLE_OK \
-            resultados/detalle.log
+            V109G3B2B2_EVIDENCIA_OK \
+            resultados/evidencia.log
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g3b2b1-mariadb
+          name: rutahd-v109g3b2b2-mariadb
           path: resultados/
           retention-days: 30
           if-no-files-found: warn
 
   cierre:
-    name: V109G3B2B1 - Cierre de validacion
+    name: V109G3B2B2 - Cierre de validacion
     needs: [revision, sqlite, mariadb]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -242,15 +240,16 @@ jobs:
           mkdir -p resultados
 
           printf '%s\n' \
-            'V109G3B2B1_VALIDACION_OK' \
-            'Verificador de detalle historico validado.' \
+            'V109G3B2B2_VALIDACION_OK' \
+            'Integracion de evidencia fisica validada.' \
             'SQLite y MariaDB aislados correctos.' \
             'Delta y restricciones verificados.' \
-            'G3B2A acreditado: 46311889151.' \
+            'G3B2B1 acreditado: 46312944640.' \
             'No se repiten pruebas anteriores.' \
             'No acredita vinculo comercial real.' \
+            'No devuelve saldo autorizable.' \
             'No habilita escrituras de inventario.' \
-            'Integracion documental G3B2B2 pendiente.' \
+            'Siguiente etapa G4 - Persistencia.' \
             'Sin DDL productivo ni publicacion.' \
             "Backend candidato: $BACKEND_CANDIDATO" \
             > resultados/ESTADO.txt
@@ -259,7 +258,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g3b2b1-cierre
+          name: rutahd-v109g3b2b2-cierre
           path: resultados/
           retention-days: 30
           if-no-files-found: error

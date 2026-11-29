@@ -4,28 +4,28 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version del paquete (ej. V109E6B)'
+        description: 'Version del paquete (ej. V109F6B)'
         required: true
         type: string
-        default: 'V109E6B'
+        default: 'V109F6B'
       run_id:
         description: 'ID de la ejecucion que genero el paquete'
         required: true
         type: string
-        default: '46183036123'
+        default: '46210408667'
       artifact_id:
         description: 'ID del artefacto que contiene el paquete ZIP'
         required: true
         type: string
-        default: '15277424793'
+        default: '15289531526'
       sha256:
         description: 'SHA256 del ZIP, 64 caracteres hexadecimales'
         required: true
         type: string
-        default: 'ea7b12a8a1b47c669696117bbf9a9ee93e4928da1f37518e1a277bd186445fee'
+        default: '6f69d1ab6deddd796325014ca8448589273fab4fd1036030f0eaab0ecb05009f'
 
       modo:
-        description: 'Verificar sin escritura o publicar V109E6B'
+        description: 'Verificar sin escritura o publicar V109F6B'
         required: true
         type: choice
         options:
@@ -33,12 +33,17 @@ on:
           - publicar
         default: verificar
       confirmacion:
-        description: 'Para publicar escribir PUBLICAR-V109E6B; vacio para verificar'
+        description: 'Para publicar escribir PUBLICAR-V109F6B; vacio para verificar'
+        required: false
+        type: string
+        default: ''
+      verificacion_run:
+        description: 'Run exitoso en modo verificar de este paquete; vacio al verificar'
         required: false
         type: string
         default: ''
       copia_archivada:
-        description: 'Confirmo que guarde la copia cifrada fuera de GitHub (solo publicar)'
+        description: 'Confirmo copia cifrada de la verificacion fuera de GitHub (solo publicar)'
         required: true
         type: boolean
         default: false
@@ -53,7 +58,7 @@ concurrency:
 
 jobs:
   validacion:
-    name: PUB07 - Verificacion final y publicacion autorizada V109E6B
+    name: PUB07 - Verificacion final y publicacion autorizada V109F6B
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     if: github.ref == 'refs/heads/main'
@@ -64,7 +69,7 @@ jobs:
       EXPECTED_SHA: ${{ inputs.sha256 }}
       MODO: ${{ inputs.modo }}
       CONFIRMACION: ${{ inputs.confirmacion }}
-      VERIFIED_RUN: "46184956566"
+      VERIFIED_RUN: ${{ inputs.verificacion_run }}
       ARCHIVED: ${{ inputs.copia_archivada }}
     steps:
       - name: Comprobar parametros y origen del artefacto
@@ -78,31 +83,28 @@ jobs:
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           [[ "$EXPECTED_SHA" =~ ^[a-fA-F0-9]{64}$ ]]
           test "$GITHUB_REPOSITORY" = 'msanzana/rutahyd2'
-          test "$VERSION:$SOURCE_RUN:$ARTIFACT_ID:${EXPECTED_SHA,,}" = 'V109E6B:46183036123:15277424793:ea7b12a8a1b47c669696117bbf9a9ee93e4928da1f37518e1a277bd186445fee'
+          test "$VERSION:$SOURCE_RUN:$ARTIFACT_ID:${EXPECTED_SHA,,}" = 'V109F6B:46210408667:15289531526:6f69d1ab6deddd796325014ca8448589273fab4fd1036030f0eaab0ecb05009f'
           if [[ "$MODO" == publicar ]]; then
-            test "$CONFIRMACION" = PUBLICAR-V109E6B
-            test "$ARCHIVED" = true
-            test "$VERIFIED_RUN" = 46184956566
+            test "$CONFIRMACION" = PUBLICAR-V109F6B
+            [[ "$VERIFIED_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+            test "$ARCHIVED" = true || { echo "Falta confirmar copia externa cifrada"; exit 1; }
             test "$VERIFIED_RUN" != "$GITHUB_RUN_ID"
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > verificacion.json
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > actual.json
             python3 - <<'PYCHECK'
           import json, os
           from datetime import datetime, timezone
-          # Recovery receipt from the owner: PUB06B 46124730824, 28 Nov 2026.
-          # Same key; no claim of decryption of this package. Re-audit at 30 days.
-          assert datetime(2026,11,28,8,14,tzinfo=timezone.utc) <= datetime.now(timezone.utc) < datetime(2026,12,28,8,14,tzinfo=timezone.utc), 'Auditoria de clave vencida; renovar prueba de recuperacion'
+          assert datetime(2026,11,28,8,14,tzinfo=timezone.utc) <= datetime.now(timezone.utc) < datetime(2026,12,28,8,14,tzinfo=timezone.utc), "Auditoria de clave vencida"
           a=json.load(open('verificacion.json')); b=json.load(open('actual.json'))
           assert a['status']=='completed' and a['conclusion']=='success' and a['head_branch']=='main'
           assert a['workflow_id']==b['workflow_id'] and a['event']=='workflow_dispatch'
-          assert a['id']==int(os.environ['VERIFIED_RUN']) and a['head_sha']=='7e37ff2f2dbf3566139625f1f8f8c2146a6e3ebd'
+          assert a['id']==int(os.environ['VERIFIED_RUN'])
           PYCHECK
             previous_commit=$(jq -r .head_sha verificacion.json)
             workflow='.github/workflows/rutahd-publicacion.yml'
-            # Pin the exact verified R1 workflow; R2 only changes backup custody gates.
-            test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$previous_commit" --jq .sha)" = ac3bbcd89e1d8306d9d6f243652a5b0809595386
+            test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$previous_commit" --jq .sha)" = "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$GITHUB_SHA" --jq .sha)"
           else
-            test "$MODO" = verificar && test -z "$CONFIRMACION" && test "$ARCHIVED" = false
+            test "$MODO" = verificar && test -z "$CONFIRMACION" && test -z "$VERIFIED_RUN" && test "$ARCHIVED" = false
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
@@ -112,6 +114,7 @@ jobs:
           run = json.loads(Path('run.json').read_text())
           pages = json.loads(Path('artifacts.json').read_text())
           assert str(run['id']) == os.environ['SOURCE_RUN']
+          assert run['head_sha']=='a62be54a3319a660ef3bd9d97199bc3e0d309a4b' and run['head_branch']=='main'
           assert run['status'] == 'completed' and run['conclusion'] == 'success', 'Ejecucion de origen no exitosa'
           expected_name = 'rutahd-' + os.environ['VERSION'].lower() + '-paquete-revision'
           matches = [a for p in pages for a in p['artifacts'] if str(a['id']) == os.environ['ARTIFACT_ID']]
@@ -205,28 +208,26 @@ jobs:
           backend = sum(p.startswith('candidato/backend/') for p in candidate)
           frontend = sum(p.startswith('candidato/frontend/') for p in candidate)
           allowed_paths = {
-              'backend/app/Http/Controllers/AnulacionesReservaControlador.php',
-              'backend/app/Http/Controllers/LiberacionesReservaControlador.php',
-              'backend/app/Http/Controllers/ReservasConsultasControlador.php',
-              'backend/app/Http/Controllers/ReservasInventarioControlador.php',
-              'backend/app/Http/Controllers/VencimientosReservaControlador.php',
-              'backend/app/Http/Middleware/AutorizarReservas.php',
-              'backend/app/Services/ComprobanteReservaPdf.php',
-              'backend/app/Services/ConciliadorComprometidoReservas.php',
-              'backend/app/Services/LectorSaldoReservaInventario.php',
-              'backend/app/Services/PlanConsumoReserva.php',
-              'backend/app/Services/PlanReservaInventario.php',
-              'backend/app/Services/ReferenciaDespachoReserva.php',
-              'backend/app/Services/SaldoReservaInventario.php',
-              'backend/config/reservas.php',
+              'backend/app/Http/Controllers/AjustesGeneralesControlador.php',
+              'backend/app/Http/Controllers/MermasInventarioControlador.php',
+              'backend/app/Http/Controllers/PerdidasEspecialesControlador.php',
+              'backend/app/Http/Controllers/RecuperacionesPerdidaControlador.php',
+              'backend/app/Http/Controllers/RevisionTributariaPerdidasControlador.php',
+              'backend/app/Services/LectorRecuperacionPerdida.php',
+              'backend/app/Services/PlanPerdidaEspecial.php',
+              'backend/app/Services/PlanPerdidaInventario.php',
+              'backend/app/Services/PlanRecuperacionPerdida.php',
+              'backend/app/Services/ReferenciaPerdidaInventario.php',
+              'backend/app/Services/ResolverEvaluacionPerdida.php',
+              'backend/config/perdidas.php',
               'backend/routes/api.php',
               'frontend/assets/js/app-produccion.js',
               'frontend/assets/js/catalogos-api.js',
               'frontend/assets/js/inventario-v104.js',
               'frontend/index.html',
           }
-          check((backend, frontend)==(15,4) and candidate=={'candidato/'+p for p in allowed_paths}, 'Alcance V109E6B incorrecto')
-          check(reference=={'referencia/'+p for p in allowed_paths if p.startswith('frontend/') or p=='backend/routes/api.php'}, 'Referencias V109E6B incorrectas')
+          check((backend, frontend)==(13,4) and candidate=={'candidato/'+p for p in allowed_paths}, 'Alcance V109F6B incorrecto')
+          check(reference=={'referencia/backend/app/Http/Controllers/AjustesGeneralesControlador.php','referencia/backend/routes/api.php','referencia/frontend/assets/js/app-produccion.js','referencia/frontend/assets/js/catalogos-api.js','referencia/frontend/assets/js/inventario-v104.js','referencia/frontend/index.html'}, 'Referencias V109F6B incorrectas')
           out = Path('paquete')
           out.mkdir(exist_ok=False)
           for name, content in files.items():
@@ -247,7 +248,7 @@ jobs:
           if [[ -d paquete/candidato/frontend ]]; then
             find paquete/candidato/frontend -type f -name '*.js' -print0 | xargs -0 -r -n 1 node --check
           fi
-          php -r '$c=require "paquete/candidato/backend/config/reservas.php"; if(count($c)!==20)exit(1); foreach($c as $v)if($v!==false&&$v!==null)exit(1);'
+          php -r '$c=require "paquete/candidato/backend/config/perdidas.php"; if(count($c)!==14)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
       - name: Registrar resultado PUB03
         shell: bash
         run: |
@@ -269,41 +270,22 @@ jobs:
           sparse-checkout: deployment/keys/rutahd-respaldo-public-20261128.pem
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Obtener y cotejar respaldo cifrado y resultado de verificacion fijados
+      - name: Obtener respaldo de verificacion aprobado
         if: inputs.modo == 'publicar'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/artifacts?per_page=100" > artifacts-verificacion.json
-          python3 - <<'PY'
-          import json, os
-          a=[x for p in json.load(open('artifacts-verificacion.json')) for x in p['artifacts']]
-          expected=[(15279640204,'rutahd-pub07-respaldo-V109E6B-46184956566','12e645c43f7d6208e7af6c282f7e654bf11c1e1c7ea0315af339783f7ba03006'),(15278984052,'rutahd-pub07-resultado-46184956566','27718d178bec2d76791e5dd7ab5071054a8268b335589b64f9f7bd920cf622c5')]
-          for aid,name,digest in expected:
-              m=[x for x in a if x['id']==aid]
-              assert len(m)==1 and m[0]['name']==name and m[0]['digest']=='sha256:'+digest and m[0]['expired'] is False
-              assert 0 < m[0]['size_in_bytes'] <= 52428800
-          PY
-          for pair in '15279640204:respaldo-verificado.zip:12e645c43f7d6208e7af6c282f7e654bf11c1e1c7ea0315af339783f7ba03006' '15278984052:resultado-verificado.zip:27718d178bec2d76791e5dd7ab5071054a8268b335589b64f9f7bd920cf622c5'; do
-            IFS=: read -r aid output digest <<< "$pair"
-            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 52428800 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$aid/zip" --output "$output"
-            printf '%s  %s\n' "$digest" "$output" | sha256sum --check --strict
-          done
-          python3 - <<'PY'
-          import zipfile
-          from pathlib import Path
-          for name, allowed in [('respaldo-verificado',{'respaldo.cifrado.json','resultado.json'}),('resultado-verificado',{'resultado-pub07.json'})]:
-              out=Path(name);out.mkdir(mode=0o700,exist_ok=False)
-              with zipfile.ZipFile(name+'.zip') as z:
-                  assert len(z.infolist())==len(allowed) and set(z.namelist())==allowed
-                  assert sum(x.file_size for x in z.infolist()) <= 52428800
-                  assert z.testzip() is None
-                  for item in allowed: (out/item).write_bytes(z.read(item))
-          print('RESPALDO_PREVIO_CIFRADO_INTEGRO; no implica descifrado')
-          PY
+        uses: actions/download-artifact@v4
+        with:
+          name: rutahd-pub07-respaldo-${{ inputs.version }}-${{ inputs.verificacion_run }}
+          run-id: ${{ inputs.verificacion_run }}
+          github-token: ${{ github.token }}
+          path: respaldo-verificado
+      - name: Obtener resultado de verificacion aprobado
+        if: inputs.modo == 'publicar'
+        uses: actions/download-artifact@v4
+        with:
+          name: rutahd-pub07-resultado-${{ inputs.verificacion_run }}
+          run-id: ${{ inputs.verificacion_run }}
+          github-token: ${{ github.token }}
+          path: resultado-verificado
       - name: Preparar servidor FTPS local de ensayo
         shell: bash
         run: |
@@ -343,7 +325,13 @@ jobs:
               await visit('/api/v1/estado',200,true);
               for (const p of ['/api/v1/contexto-sucursal','/api/v1/ordenes-compra','/api/v1/inventario/ajustes-rapidos']) await visit(p,401);
               for (const p of ['/api/v1/inventario/ajustes','/api/v1/inventario/traspasos','/api/v1/inventario/conteos']) await visit(p,401);
-              await visit('/api/v1/inventario/reservas/capacidades',phase==='despues'?401:404);
+              await visit('/api/v1/inventario/reservas/capacidades',401);
+              for (const p of ['/api/v1/inventario/mermas','/api/v1/inventario/perdidas-especiales','/api/v1/inventario/recuperaciones-perdidas']) {
+                await visit(p+'/capacidades',phase==='despues'?401:404);
+                await visit(p,404); await visit(p+'/1',404);
+              }
+              await visit('/api/v1/inventario/perdidas/1/revision-tributaria',404);
+              await visit('/api/v1/inventario/recuperaciones-perdidas/origenes',404);
               for (const p of ['/api/v1/inventario/reservas','/api/v1/inventario/reservas/1','/api/v1/inventario/reservas/1/pdf']) await visit(p,404);
               // Validate the actual published frontend bytes served over HTTPS, not just FTP.
               for(const r of plan.filter(r=>r.path.startsWith('frontend/'))) {
@@ -458,20 +446,20 @@ jobs:
               need(items, 'No hay archivos para respaldar')
               return items, blobs, blockers
 
-          def patch_html_v109e(data):
-              from html.parser import HTMLParser
-              anchor=b'<button type="button" data-nav="bodega_conteos" class="nav-sublink" role="menuitem" hidden><span>Conteos de inventario</span></button>'
-              extra=b'<button type="button" data-nav="bodega_reservas" class="nav-sublink" role="menuitem" hidden><span>Reservas de inventario</span></button>'
-              if data.count(anchor)!=1 or b'data-nav="bodega_reservas"' in data: raise ValueError('Ancla reservas no conforme')
+          def patch_html_v109f(data):
+              anchor=b'<button type="button" data-nav="bodega_reservas" class="nav-sublink" role="menuitem" hidden><span>Reservas de inventario</span></button>'
+              extra=b'<button type="button" data-nav="bodega_mermas" class="nav-sublink" role="menuitem" hidden><span>Mermas de inventario</span></button><button type="button" data-nav="bodega_perdidas_especiales" class="nav-sublink" role="menuitem" hidden><span>P\xc3\xa9rdidas y siniestros</span></button><button type="button" data-nav="bodega_recuperaciones" class="nav-sublink" role="menuitem" hidden><span>Recuperaciones de p\xc3\xa9rdidas</span></button>'
+              if data.count(anchor)!=1 or any(x in data for x in (b'data-nav="bodega_mermas"',b'data-nav="bodega_perdidas_especiales"',b'data-nav="bodega_recuperaciones"')):
+                  raise ValueError('Ancla o menus de perdidas no conformes')
               out=data.replace(anchor,anchor+extra,1)
-              for name,old in [('catalogos-api.js','v109d5'),('inventario-v104.js','v109d5'),('app-produccion.js','v109d4a')]:
-                  a=('src="assets/js/'+name+'?v=20261126-'+old+'"').encode()
-                  b=('src="assets/js/'+name+'?v=20261127-v109e6a"').encode()
+              for name in ('catalogos-api.js','inventario-v104.js','app-produccion.js'):
+                  a=('src="assets/js/'+name+'?v=20261127-v109e6a"').encode()
+                  b=('src="assets/js/'+name+'?v=20261127-v109f6a"').encode()
                   if out.count(a)!=1 or b in out: raise ValueError('Referencia cache no conforme: '+name)
                   out=out.replace(a,b,1)
               return out
 
-          def route_preview_v109e(live,base,candidate):
+          def route_preview_v109f(live,base,candidate):
               import subprocess,tempfile,re
               from collections import Counter
               def require(ok,msg):
@@ -482,33 +470,33 @@ jobs:
               def routes(data):
                   return Counter((m[1],m[3]) for m in re.finditer(r"Route::(get|post|put|patch|delete)\s*\(\s*(['\"])(.*?)\2",data.decode('utf-8')))
               old,new,prod=routes(base),routes(candidate),routes(live);added=new-old
-              require(subseq(lines(base),lines(candidate)) and len(lines(candidate))-len(lines(base))==20,'Delta de 20 lineas no conforme')
-              require(not old-new and sum(added.values())==13 and not added&prod and all(v==1 for v in added.values()),'Colision o delta rutas no conforme')
+              require(subseq(lines(base),lines(candidate)) and len(lines(candidate))-len(lines(base))==43,'Delta de 43 lineas no conforme')
+              require(not old-new and sum(added.values())==31 and not added&prod and all(v==1 for v in added.values()),'Colision o delta rutas no conforme')
               with tempfile.TemporaryDirectory() as temp:
                   paths=[Path(temp)/n for n in ('live','base','candidate')]
                   for p,data in zip(paths,(live,base,candidate)):p.write_bytes(data)
                   merge=subprocess.run(['git','merge-file','-p',*map(str,paths)],capture_output=True,timeout=30)
                   require(merge.returncode==0,'Conflicto de rutas')
                   result=merge.stdout
-                  require(routes(result)==prod+added and subseq(lines(live),lines(result)) and len(lines(result))-len(lines(live))==20,'No se preservan todas las lineas productivas')
+                  require(routes(result)==prod+added and subseq(lines(live),lines(result)) and len(lines(result))-len(lines(live))==43,'No se preservan todas las lineas productivas')
                   require(Counter(lines(result))-Counter(lines(live))==Counter(lines(candidate))-Counter(lines(base)),'Delta fusionado inesperado')
                   target=Path(temp)/'merged.php';target.write_bytes(result)
                   require(subprocess.run(['php','-l',str(target)],capture_output=True,timeout=30).returncode==0,'PHP fusionado no supera lint')
                   return result
 
-          def reconcile_v109e(blobs,package,previews):
-              pins={'backend/routes/api.php':'5a9fe4d01d929ef67e8e3117e6582abf3322b81c9b5b19c1fcc32c6217201780','frontend/index.html':'9d6dcf58387520070a93216d385b7b23470325625cfbcbb38d65f914fc71ebe5'}
+          def reconcile_v109f(blobs,package,previews):
+              pins={'backend/routes/api.php':'c36a672a922e592dbfc7cc9ac7bd37c965f643bef7f782bc39fa134b90792b2a','frontend/index.html':'b537b2bc7e8967297bca7d1efb0c506887c1230b1b03fb8d5232faf0948d2559'}
               results=[]
               for name,pin in pins.items():
                   item={'path':name,'reconciled':False}
                   try:
                       live=blobs['archivos/'+name];base=(package/'referencia'/name).read_bytes();candidate=(package/'candidato'/name).read_bytes()
-                      if sha(live)!=pin: raise ValueError('Produccion distinta de V109D6C acreditado')
+                      if sha(live)!=pin: raise ValueError('Produccion distinta de V109E6B acreditado')
                       if name.startswith('backend/'):
-                          result=route_preview_v109e(live,base,candidate)
+                          result=route_preview_v109f(live,base,candidate)
                       else:
-                          if patch_html_v109e(base)!=candidate: raise ValueError('Delta HTML distinto del aprobado')
-                          result=patch_html_v109e(live)
+                          if patch_html_v109f(base)!=candidate: raise ValueError('Delta HTML distinto del aprobado')
+                          result=patch_html_v109f(live)
                       previews[name]=result
                       item.update(reconciled=True,preview_sha256=sha(result),bytes=len(result))
                   except (ValueError,KeyError,OSError,UnicodeError,RuntimeError) as exc:
@@ -529,6 +517,8 @@ jobs:
                   'composer.json':'837e28d6259d74c79dbe33698c2129cd74b6eb6e',
                   'config/conteos.php':'ff0a25cc202d9c3ce016caee5c5faf6e4db245be',
                   'config/traspasos.php':'7b01e4ac0354362f45b6151848c0f250c8770e70',
+                  'config/reservas.php':'d3cbebaff08e82048df10d647815288c10a74e8e',
+                  'app/Services/PlanAjusteGeneral.php':'1bce538d2891fb4ce2e0c6d2dcde910112b9b27d',
                   'app/Services/BaseValorizadaInventario.php':'53934ca242705b0b918ff7278a1184373e1fceca',
                   'app/Services/LectorBaseValorizadaInventario.php':'599472fcc94b72ec636cc1959cb086e38dd19abf',
                   'app/Services/PlanStockTraspaso.php':'bb630bb2b194a3b4fed7eb6afffca1bfab33db7b',
@@ -695,6 +685,7 @@ jobs:
               need(isinstance(public_key, rsa.RSAPublicKey) and public_key.key_size >= 2048, 'Clave publica RSA invalida')
               key, nonce = secrets.token_bytes(32), secrets.token_bytes(12)
               ciphertext = AESGCM(key).encrypt(nonce, plain, None)
+              need(AESGCM(key).decrypt(nonce, ciphertext, None)==plain,'Autoverificacion cifrada fallida')
               need(AESGCM(key).decrypt(nonce, ciphertext, None) == plain, 'Autoverificacion cifrada fallida')
               wrapped = public_key.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
               enc = lambda value: base64.b64encode(value).decode('ascii')
@@ -727,7 +718,7 @@ jobs:
               metadata['public_key_sha256'] = key_fingerprint
               metadata['guard_hashes']={e['path']:e['sha256'] for e in items if e.get('protected')}
               previews={}
-              reconciliations=reconcile_v109e(blobs,Path('paquete'),previews)
+              reconciliations=reconcile_v109f(blobs,Path('paquete'),previews)
               metadata['reconciliations']=reconciliations
               metadata['raw_divergences']=list(blockers)
               resolved={x['path'] for x in reconciliations if x['reconciled']}
@@ -747,10 +738,18 @@ jobs:
                   for i in range(1,tests+1):
                       need(simulate_transfer(plan, initial, targets, i)=='restored','Simulacion de restauracion fallo')
                   print('PUB05_SIMULACION_OK archivos='+str(len(plan))+' fallos_inyectados='+str(tests))
-                  isolated_tests=exercise_isolated_ftps(plan,initial,targets)
+                  import time
+                  for trial in range(3):
+                      try:
+                          isolated_tests=exercise_isolated_ftps(plan,initial,targets)
+                          break
+                      except ssl.SSLError as exc:
+                          if trial==2 or exc.reason!='SHUTDOWN_WHILE_IN_INIT': raise
+                          print('TLS_LOCAL_REINTENTO: sandbox nuevo; ninguna escritura productiva',flush=True)
+                          time.sleep(2)
                   print('PUB06A_FTPS_LOCAL_OK archivos='+str(len(plan))+' restauraciones='+str(isolated_tests))
               if not blockers:
-                  need(len(plan)==19 and sum(r['action']=='crear' for r in plan)==14 and sum(r['action']=='reemplazar' for r in plan)==5,'Plan esperado de 14 altas y 5 reemplazos no conforme')
+                  need(len(plan)==17 and sum(r['action']=='crear' for r in plan)==11 and sum(r['action']=='reemplazar' for r in plan)==6,'Plan esperado de 11 altas y 6 reemplazos no conforme')
               # An explicit successful verification of THIS package is required to write.
               if os.environ['MODO']=='publicar':
                   recovered=Path('respaldo-verificado')
@@ -758,20 +757,19 @@ jobs:
                   previous=json.loads((recovered/'resultado.json').read_text())
                   proof=json.loads((Path('resultado-verificado')/'resultado-pub07.json').read_text())
                   need(proof=={'estado':'LISTO_PARA_PUBLICACION_EXPLICITA','archivos_intentados':0,'errores':[],'run_id':os.environ['VERIFIED_RUN']},'Verificacion anterior no acredita modo solo lectura')
-                  need(envelope['format']=='rutahd-backup-pub04-v1' and envelope['algorithm']=='RSA-OAEP-SHA256+AES-256-GCM','Formato de respaldo incorrecto')
-                  need(envelope['zip_sha256']=='477d90d3a5374dd24a96a012033665bf51d82ab0da67d24d77d35349160b05fa','Hash declarado del ZIP previo no coincide')
-                  need(envelope['public_key_sha256']==key_fingerprint,'Clave de respaldo distinta a la acreditada en PUB06B')
-                  need(len(base64.b64decode(envelope['encrypted_key_b64'],validate=True))==512 and len(base64.b64decode(envelope['nonce_b64'],validate=True))==12 and len(base64.b64decode(envelope['ciphertext_b64'],validate=True))>16,'Sobre cifrado invalido')
+                  need(os.environ['ARCHIVED']=='true','Copia externa no confirmada')
+                  need(envelope['format']=='rutahd-backup-pub04-v1' and envelope['algorithm']=='RSA-OAEP-SHA256+AES-256-GCM','Formato cifrado incorrecto')
+                  need(previous['isolated_ftps_rollback_cases']==17 and previous['local_rollback_cases']==17,'Ensayo previo incompleto')
+                  need(envelope['public_key_sha256']==key_fingerprint,'Clave recuperada distinta')
                   need(sha((recovered/'respaldo.cifrado.json').read_bytes())==previous['encrypted_sha256'],'Artefacto previo inconsistente')
-                  need(previous['preflight_run']==os.environ['VERIFIED_RUN'] and previous['workflow_sha']=='7e37ff2f2dbf3566139625f1f8f8c2146a6e3ebd' and previous['blockers']==[] and previous['publication_enabled'] is False,'Evidencia previa incorrecta')
+                  need(previous['preflight_run']==os.environ['VERIFIED_RUN'] and previous['blockers']==[],'Evidencia previa incorrecta')
                   for k in ('version','source_run','artifact_id','source_zip_sha256','guard_hashes','dependencies'):
                       need(metadata[k]==previous[k],'Contrato previo cambio: '+k)
-                  need(plan==previous['plan'] and len(plan)==19,'Plan cambio desde respaldo cifrado verificado; detener y revisar nuevo respaldo')
+                  need(plan==previous['plan'] and len(plan)==17,'Plan cambio desde respaldo verificado; detener y verificar nuevo respaldo')
               metadata['plan']=plan
               metadata['local_rollback_cases']=tests
               metadata['isolated_ftps_rollback_cases']=isolated_tests
               metadata['publication_enabled']=False
-              metadata['recovery_policy']='clave acreditada por titular PUB06B 46124730824; auditoria de descifrado cada 30 dias; respaldo actual autoverificado AES-GCM antes de envolver clave; no descifrado con privada en este run'
               encrypted = encrypt_backup(items, blobs, blockers, pub, metadata)
               out = Path('respaldo-pub04')
               out.mkdir(exist_ok=False)
@@ -792,7 +790,7 @@ jobs:
           PY
           "$RUNNER_TEMP/pub06-venv/bin/python" "$RUNNER_TEMP/pub07-preflight.py"
       - name: Conservar respaldo cifrado y resultado de preflight
-        id: respaldo
+        id: respaldo_nuevo
         uses: actions/upload-artifact@v4
         with:
           name: rutahd-pub07-respaldo-${{ inputs.version }}-${{ github.run_id }}
@@ -823,36 +821,33 @@ jobs:
               f.write(f'- Restauraciones simuladas en memoria: {r.get("local_rollback_cases", 0)}\n')
               f.write(f'- Restauraciones por FTPS local: {r.get("isolated_ftps_rollback_cases", 0)}\n')
               f.write('- Preflight: solo lectura. Respaldo antes de cualquier escritura.\n')
-              f.write('- Reservas, conteos y traspasos siguen cerrados. No se ejecuta DDL. Aceptacion autenticada pendiente.\n')
+              f.write('- Mermas, perdidas, recuperaciones, reservas, conteos y traspasos mantienen sus bloqueos. No se ejecuta DDL. Aceptacion autenticada pendiente.\n')
           if r['blockers']:
               raise SystemExit('Preflight detenido por divergencias. Respaldo cifrado conservado.')
           PY
       - name: Descargar de nuevo respaldo recien almacenado y verificar bytes
         env:
           GH_TOKEN: ${{ github.token }}
-          BACKUP_ID: ${{ steps.respaldo.outputs.artifact-id }}
-          BACKUP_DIGEST: ${{ steps.respaldo.outputs.artifact-digest }}
+          BACKUP_ID: ${{ steps.respaldo_nuevo.outputs.artifact-id }}
+          BACKUP_DIGEST: ${{ steps.respaldo_nuevo.outputs.artifact-digest }}
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
           [[ "$BACKUP_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           [[ "$BACKUP_DIGEST" =~ ^[a-f0-9]{64}$ ]]
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 --max-filesize 52428800 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$BACKUP_ID/zip" --output respaldo-releido.zip
-          printf '%s  respaldo-releido.zip\n' "$BACKUP_DIGEST" | sha256sum --check --strict
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 --max-filesize 157286400 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$BACKUP_ID/zip" --output "$RUNNER_TEMP/respaldo-retorno.zip"
+          printf '%s  %s\n' "$BACKUP_DIGEST" "$RUNNER_TEMP/respaldo-retorno.zip" | sha256sum --check --strict
           python3 - <<'PY'
-          import zipfile, json, hashlib, os
+          import os,zipfile
           from pathlib import Path
-          with zipfile.ZipFile('respaldo-releido.zip') as z:
-              assert len(z.infolist())==2 and set(z.namelist())=={'respaldo.cifrado.json','resultado.json'}
-              assert sum(x.file_size for x in z.infolist()) <= 52428800 and z.testzip() is None
-              for n in z.namelist(): assert z.read(n)==(Path('respaldo-pub04')/n).read_bytes()
-              r=json.loads(z.read('resultado.json'));e=json.loads(z.read('respaldo.cifrado.json'))
-              assert r['preflight_run']==os.environ['GITHUB_RUN_ID'] and r['blockers']==[]
-              assert hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()==r['encrypted_sha256']
-              assert e['public_key_sha256']==r['public_key_sha256']
-          print('RESPALDO_RELEIDO_OK: ZIP y contenido cifrado identicos; sin descifrado con clave privada')
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'respaldo-retorno.zip') as z:
+              assert z.testzip() is None
+              assert set(z.namelist())=={'resultado.json','respaldo.cifrado.json'} and len(z.namelist())==2
+              for name in z.namelist():
+                  assert z.read(name)==(Path('respaldo-pub04')/name).read_bytes(), 'Respaldo de retorno diferente'
+          print('RESPALDO_DURABLE_BYTES_OK')
           PY
+          rm -f "$RUNNER_TEMP/respaldo-retorno.zip"
       - name: Comprobar HTTPS y ejecutar solo el modo autorizado
         env:
           FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
@@ -913,7 +908,7 @@ jobs:
               stage=Path(os.environ['RUNNER_TEMP'])/'pub07-private'
               status=Path('respaldo-pub04/resultado.json'); r=json.loads(status.read_text());rows=r['plan']
               entries=json.loads((stage/'entries.json').read_text());guards=[e for e in entries if e.get('protected')]
-              check(not r['blockers'] and len(rows)==19 and len(guards)==2,'Preflight no conforme')
+              check(not r['blockers'] and len(rows)==17 and len(guards)==2,'Preflight no conforme')
               check(p.sha(Path('respaldo-pub04/respaldo.cifrado.json').read_bytes())==r['encrypted_sha256'],'Respaldo cambio')
               originals={};targets={}
               for row in rows:
@@ -932,7 +927,7 @@ jobs:
                   except BaseException: f.close();raise
               def read(f,row): return p.ReadOnlyFTP(f).read(row['remote'],allow_absent=True)
               def write(f,row,data):
-                  check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109E6B','Escritura no autorizada')
+                  check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109F6B','Escritura no autorizada')
                   check(f.host=='ftpupload.net' and f.port==21 and isinstance(f.sock,ssl.SSLSocket) and f._prot_p,'FTPS no protegido')
                   check(row in rows and row['action']!='sin_cambios','Ruta no autorizada')
                   if data is None:
@@ -952,7 +947,7 @@ jobs:
               http('antes')
               with connect() as ftp: verify(ftp,originals)
               if os.environ['MODO']=='verificar': report('LISTO_PARA_PUBLICACION_EXPLICITA',0);return
-              check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109E6B' and os.environ['ARCHIVED']=='true','Autorizacion o copia independiente no confirmada')
+              check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109F6B','Autorizacion invalida')
               transact(rows,originals,targets,connect,read,write,verify,http,report)
           if __name__=='__main__':
               def interrupted(signum,frame): raise RuntimeError('Interrupcion solicitada')

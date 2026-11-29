@@ -1,0 +1,187 @@
+
+name: Ruta H&D - Validacion aislada V109G3A
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rutahd-validacion-v109g3a
+  cancel-in-progress: false
+env:
+  BACKEND_CANDIDATO: '5a125d963669bb8c30fad00761ebacb01f6c627d'
+  BACKEND_BASE: 'f0f621a82d953b4a718bb09245cfa9c769c7d92f'
+  APP_ENV: testing
+  APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+  CACHE_STORE: array
+  SESSION_DRIVER: array
+  QUEUE_CONNECTION: sync
+  MAIL_MAILER: log
+jobs:
+  sqlite:
+    name: Devoluciones - SQLite aislado
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BACKEND_CANDIDATO }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
+      - name: Instalar dependencias y ejecutar solo pruebas G nuevas
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          test ! -f .env
+          test "$DB_CONNECTION:$DB_DATABASE" = 'sqlite::memory:'
+          composer install --no-interaction --prefer-dist --no-progress
+          mkdir -p resultados
+          run_test() {
+            local script="$1" marker="$2"
+            php -l "tests/$script.php"
+            php "tests/$script.php" | tee "resultados/$script.log"
+            grep -Fx "$marker" "resultados/$script.log"
+          }
+          run_test plan_devoluciones_v109g1 V109G1_G2A_DEVOLUCIONES_OK
+          run_test referencia_devolucion_v109g2b1 V109G2B1_ORIGEN_OK
+          run_test referencia_compra_devolucion_v109g2b2a V109G2B2A_COMPRA_OK
+          run_test historial_devoluciones_v109g2b2b V109G2B2B_HISTORIAL_OK
+          run_test plan_devolucion_mixta_v109g3a V109G3A_MIXTO_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109g3a-pruebas-sqlite
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn
+  mariadb:
+    name: Devoluciones - MariaDB aislado
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
+          MARIADB_ROOT_HOST: '%'
+          MARIADB_DATABASE: rutahyd_v109g2b1_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USERNAME: root
+      DB_PASSWORD: temporal_ci_solamente
+      DB_DATABASE: rutahyd_v109g2b1_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BACKEND_CANDIDATO }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
+      - name: Instalar dependencias y ejecutar tres pruebas de persistencia aislada
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          test ! -f .env
+          test "$DB_CONNECTION:$DB_HOST:$DB_PORT" = 'mysql:127.0.0.1:3306'
+          composer install --no-interaction --prefer-dist --no-progress
+          mkdir -p resultados
+          run_test() {
+            local script="$1" marker="$2"
+            php -l "tests/$script.php"
+            php "tests/$script.php" | tee "resultados/$script.log"
+            grep -Fx "$marker" "resultados/$script.log"
+          }
+          create_db() {
+            export DB_DATABASE="rutahyd_v109${1}_ci"
+            php -r '$db=getenv("DB_DATABASE"); if(!preg_match("/^rutahyd_v109(?:g2b1|g2b2a|g2b2b)_ci$/D",$db)||getenv("DB_HOST")!=="127.0.0.1"||getenv("DB_PORT")!=="3306")exit(1); $pdo=new PDO("mysql:host=127.0.0.1;port=3306",getenv("DB_USERNAME"),getenv("DB_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]); $pdo->exec("CREATE DATABASE IF NOT EXISTS `".$db."` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          }
+          create_db g2b1
+          run_test referencia_devolucion_v109g2b1 V109G2B1_ORIGEN_OK
+          create_db g2b2a
+          run_test referencia_compra_devolucion_v109g2b2a V109G2B2A_COMPRA_OK
+          create_db g2b2b
+          run_test historial_devoluciones_v109g2b2b V109G2B2B_HISTORIAL_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109g3a-pruebas-mariadb
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn
+  revision:
+    name: Delta exacto y guardas - sin paquete publicable
+    if: github.ref == 'refs/heads/main'
+    needs: [sqlite, mariadb]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BACKEND_CANDIDATO }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+      - name: Verificar delta cerrado, sintaxis y guardas de seguridad
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          git merge-base --is-ancestor "$BACKEND_BASE" "$BACKEND_CANDIDATO"
+          mkdir -p resultados
+          cat > "$RUNNER_TEMP/esperados.txt" <<'LISTA'
+          app/Services/LectorSaldoDevolucionReferencia.php
+          app/Services/PlanDevolucionInventario.php
+          app/Services/PlanDevolucionMixta.php
+          app/Services/ReferenciaDevolucionCompra.php
+          app/Services/ReferenciaDevolucionDespacho.php
+          app/Services/SaldoDevolucionReferencia.php
+          config/devoluciones.php
+          tests/historial_devoluciones_v109g2b2b.php
+          tests/perdidas_revision_api_v109f6a.php
+          tests/plan_devolucion_mixta_v109g3a.php
+          tests/plan_devoluciones_v109g1.php
+          tests/referencia_compra_devolucion_v109g2b2a.php
+          tests/referencia_devolucion_v109g2b1.php
+          LISTA
+          sort -o "$RUNNER_TEMP/esperados.txt" "$RUNNER_TEMP/esperados.txt"
+          git diff --name-only "$BACKEND_BASE" "$BACKEND_CANDIDATO" | sort > resultados/delta.txt
+          diff -u "$RUNNER_TEMP/esperados.txt" resultados/delta.txt
+          while IFS= read -r p; do
+            test "$(git diff --name-status "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$p" | cut -f1)" = A
+            php -l "$p"
+          done < resultados/delta.txt
+          php -r '$c=require "config/devoluciones.php"; $expected=["mixto_verificado"=>false,"mixto_referencias_verificadas"=>false,"historial_verificado"=>false,"clase_operacion"=>null,"tipo_documento_interno"=>null,"origenes_verificados"=>[],"contratos"=>[],"referencias_verificadas"=>false,"escrituras"=>false,"integracion_comercial_verificada"=>false,"aislamiento_verificado"=>false]; if($c!==$expected)exit(1);'
+          php -r '$c=require "config/perdidas.php"; if(count($c)!==14)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
+          php -r '$c=require "config/reservas.php"; if(count($c)!==20)exit(1); foreach($c as $v)if($v!==false&&$v!==null)exit(1);'
+          php -r '$c=require "config/conteos.php"; if($c["escrituras"]!==false||$c["estado_confirmado"]!==null||$c["estado_anulado"]!==null||$c["alcance_selectivo_verificado"]!==false||$c["conteo_ciego_verificado"]!==false)exit(1);'
+          php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
+          git diff --exit-code "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- routes database .github
+          printf '%s\n' 'V109G3A_DELTA_GUARDAS_OK' 'Validacion parcial de motores y lectores; NO PUBLICAR.' 'Sin frontend, rutas, controlador de devoluciones ni persistencia de nuevas operaciones.' 'G3B/G4/G5/G6 y contratos reales pendientes.' "Backend candidato: $BACKEND_CANDIDATO" "Base GitHub: $BACKEND_BASE" > resultados/ESTADO.txt
+          cat resultados/ESTADO.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rutahd-v109g3a-revision-no-publicable
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: error

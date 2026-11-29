@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Validacion focalizada V109G3A-R1
+name: Ruta H&D - Validacion focalizada V109G3B1
 on:
   workflow_dispatch:
 permissions:
@@ -8,9 +8,8 @@ concurrency:
   group: rutahd-validacion-v109g3a
   cancel-in-progress: false
 env:
-  BACKEND_CANDIDATO: '8c767bdc4f5ae4e47b0e51426484df08651cfea9'
-  CANDIDATO_ANTERIOR: '5a125d963669bb8c30fad00761ebacb01f6c627d'
-  BACKEND_BASE: 'f0f621a82d953b4a718bb09245cfa9c769c7d92f'
+  BACKEND_CANDIDATO: 'e424ef50c1a3cb065c2144e065ee0f01ed5e33db'
+  BACKEND_BASE: '8c767bdc4f5ae4e47b0e51426484df08651cfea9'
   APP_ENV: testing
   APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
   CACHE_STORE: array
@@ -18,8 +17,8 @@ env:
   QUEUE_CONNECTION: sync
   MAIL_MAILER: log
 jobs:
-  mixto:
-    name: V109G3A-R1 - Prueba mixta pendiente
+  conciliacion:
+    name: V109G3B1 - Conciliacion cruzada
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -32,105 +31,104 @@ jobs:
           ref: ${{ env.BACKEND_CANDIDATO }}
           fetch-depth: 0
           persist-credentials: false
+
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
-      - name: Verificar correccion focalizada
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-          git merge-base --is-ancestor "$CANDIDATO_ANTERIOR" "$BACKEND_CANDIDATO"
-          test "$(git diff --name-only "$CANDIDATO_ANTERIOR" "$BACKEND_CANDIDATO")" = "tests/plan_devolucion_mixta_v109g3a.php"
-          test "$(git diff --numstat "$CANDIDATO_ANTERIOR" "$BACKEND_CANDIDATO" | cut -f1)" = "1"
-          test "$(git diff --numstat "$CANDIDATO_ANTERIOR" "$BACKEND_CANDIDATO" | cut -f2)" = "1"
-          php -l tests/plan_devolucion_mixta_v109g3a.php
-          echo CORRECCION_FOCALIZADA_OK
-      - name: Ejecutar exclusivamente prueba pendiente
-        shell: bash
-        run: |
-          set -euo pipefail
-          test ! -f .env
-          test "$DB_CONNECTION:$DB_DATABASE" = 'sqlite::memory:'
-          composer install --no-interaction --prefer-dist --no-progress
-          mkdir -p resultados
-          php tests/plan_devolucion_mixta_v109g3a.php | tee resultados/mixto.log
-          grep -Fx V109G3A_MIXTO_OK resultados/mixto.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rutahd-v109g3a-r1-prueba-mixta
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: warn
 
-  revision:
-    name: V109G3A-R1 - Delta y guardas pendientes
-    if: github.ref == 'refs/heads/main'
-    needs: [mixto]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BACKEND_CANDIDATO }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-      - name: Verificar delta exacto y restricciones
+      - name: Verificar delta exacto del candidato
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
           git merge-base --is-ancestor "$BACKEND_BASE" "$BACKEND_CANDIDATO"
+
           mkdir -p resultados
-          cat > "$RUNNER_TEMP/esperados.txt" <<'LISTA'
-          app/Services/LectorSaldoDevolucionReferencia.php
-          app/Services/PlanDevolucionInventario.php
-          app/Services/PlanDevolucionMixta.php
-          app/Services/ReferenciaDevolucionCompra.php
-          app/Services/ReferenciaDevolucionDespacho.php
-          app/Services/SaldoDevolucionReferencia.php
-          config/devoluciones.php
-          tests/historial_devoluciones_v109g2b2b.php
-          tests/perdidas_revision_api_v109f6a.php
-          tests/plan_devolucion_mixta_v109g3a.php
-          tests/plan_devoluciones_v109g1.php
-          tests/referencia_compra_devolucion_v109g2b2a.php
-          tests/referencia_devolucion_v109g2b1.php
-          LISTA
-          sort -o "$RUNNER_TEMP/esperados.txt" "$RUNNER_TEMP/esperados.txt"
-          git diff --name-only "$BACKEND_BASE" "$BACKEND_CANDIDATO" | sort > resultados/delta.txt
+
+          printf '%s\n' \
+            'app/Services/SaldoDevolucionMixta.php' \
+            'tests/saldo_devolucion_mixta_v109g3b1.php' \
+            | sort > "$RUNNER_TEMP/esperados.txt"
+
+          git diff --name-only "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
+            | sort > resultados/delta.txt
+
           diff -u "$RUNNER_TEMP/esperados.txt" resultados/delta.txt
+
           while IFS= read -r p; do
             test "$(git diff --name-status "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$p" | cut -f1)" = A
             php -l "$p"
           done < resultados/delta.txt
-          php -r '$c=require "config/devoluciones.php"; $expected=["mixto_verificado"=>false,"mixto_referencias_verificadas"=>false,"historial_verificado"=>false,"clase_operacion"=>null,"tipo_documento_interno"=>null,"origenes_verificados"=>[],"contratos"=>[],"referencias_verificadas"=>false,"escrituras"=>false,"integracion_comercial_verificada"=>false,"aislamiento_verificado"=>false]; if($c!==$expected)exit(1);'
+
+          echo V109G3B1_DELTA_OK
+
+      - name: Comprobar restricciones de seguridad
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git diff --exit-code \
+            "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
+            -- config routes database .github
+
+          php -r '$c=require "config/devoluciones.php"; foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1); if(count($c)!==11)exit(1);'
+
           php -r '$c=require "config/perdidas.php"; if(count($c)!==14)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
+
           php -r '$c=require "config/reservas.php"; if(count($c)!==20)exit(1); foreach($c as $v)if($v!==false&&$v!==null)exit(1);'
+
           php -r '$c=require "config/conteos.php"; if($c["escrituras"]!==false||$c["estado_confirmado"]!==null||$c["estado_anulado"]!==null||$c["alcance_selectivo_verificado"]!==false||$c["conteo_ciego_verificado"]!==false)exit(1);'
+
           php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
-          git diff --exit-code "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- routes database .github
+
+          echo V109G3B1_GUARDAS_OK
+
+      - name: Ejecutar exclusivamente prueba nueva
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test ! -f .env
+          test "$DB_CONNECTION:$DB_DATABASE" = 'sqlite::memory:'
+
+          composer install \
+            --no-interaction \
+            --prefer-dist \
+            --no-progress
+
+          php tests/saldo_devolucion_mixta_v109g3b1.php \
+            | tee resultados/conciliacion.log
+
+          grep -Fx \
+            V109G3B1_CONCILIACION_OK \
+            resultados/conciliacion.log
+
+      - name: Registrar resultado y continuidad
+        shell: bash
+        run: |
+          set -euo pipefail
+
           printf '%s\n' \
-            'V109G3A_DELTA_GUARDAS_OK' \
-            'V109G3A-R1: validacion focalizada.' \
-            'Evidencia anterior: run 46299901828.' \
-            'Cuatro pruebas SQLite y tres MariaDB acreditadas previamente.' \
-            'Prueba mixta ejecutada en R1.' \
+            'V109G3B1_VALIDACION_OK' \
+            'Conciliacion cruzada sobre referencias normalizadas.' \
+            'Pruebas anteriores acreditadas: 46299901828 y 46301244856.' \
+            'No se repiten pruebas anteriores.' \
+            'No acredita documentos comerciales reales.' \
+            'No habilita escrituras de inventario.' \
+            'G3B2 lector transaccional pendiente.' \
+            'Sin DDL ni modificaciones productivas.' \
             'Sin paquete publicable.' \
-            'G3B/G4/G5/G6 pendientes.' \
-            'Sin modificaciones productivas.' \
             "Backend candidato: $BACKEND_CANDIDATO" \
             > resultados/ESTADO.txt
+
           cat resultados/ESTADO.txt
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: rutahd-v109g3a-r1-revision
+          name: rutahd-v109g3b1-validacion
           path: resultados/
           retention-days: 30
-          if-no-files-found: error
+          if-no-files-found: warn

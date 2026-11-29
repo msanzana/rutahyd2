@@ -18,7 +18,7 @@ $products=[1=>['base_acreditada'=>true,'base_valorizada'=>'8','cpp'=>'600'],2=>[
 $stocks=['1:1'=>stock(1,1,'5','2','3','10'),'2:1'=>stock(2,1,'0','0','0','0')];
 $refs=[10=>ref(1,1,'SALIDA','2','400'),20=>ref(2,1,'ENTRADA','3','300')];
 $lines=[linea(2,1,20,'ENTRADA','3'),linea(1,1,10,'SALIDA','2')];
-$calc=fn($l=$lines,$ps=$products,$ss=$stocks,$rr=$refs,$cc=$cfg)=>$p->calcular($m,$cc,1,$l,$ps,$ss,$rr);
+$calc=fn(?array $l=null,?array $ps=null,?array $ss=null,?array $rr=null,?array $cc=null)=>$p->calcular($m,$cc??$cfg,1,$l??$lines,$ps??$products,$ss??$stocks,$rr??$refs);
 $v=$calc();
 check($v['valorizaciones'][0]['cpp_actual']==='666.66666667'&&$v['valorizaciones'][1]['cpp_actual']==='300.00000000','CPP independiente por SKU');
 check($v['stocks'][0]['disponible_actual']==='3.00000000'&&$v['stocks'][1]['disponible_actual']==='3.00000000','Saldos por producto');

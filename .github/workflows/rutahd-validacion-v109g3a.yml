@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Validacion focalizada V109G3B1
+name: Ruta H&D - Validacion focalizada V109G3B2A
 on:
   workflow_dispatch:
 permissions:
@@ -8,23 +8,22 @@ concurrency:
   group: rutahd-validacion-v109g3a
   cancel-in-progress: false
 env:
-  BACKEND_CANDIDATO: 'e424ef50c1a3cb065c2144e065ee0f01ed5e33db'
-  BACKEND_BASE: '8c767bdc4f5ae4e47b0e51426484df08651cfea9'
+  BACKEND_CANDIDATO: '402f99d69615bdcdf743d5c54e74c3995bee67a9'
+  BACKEND_BASE: 'e424ef50c1a3cb065c2144e065ee0f01ed5e33db'
   APP_ENV: testing
   APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
   CACHE_STORE: array
   SESSION_DRIVER: array
   QUEUE_CONNECTION: sync
   MAIL_MAILER: log
+
 jobs:
-  conciliacion:
-    name: V109G3B1 - Conciliacion cruzada
+  revision:
+    name: V109G3B2A - Delta y seguridad
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      DB_CONNECTION: sqlite
-      DB_DATABASE: ':memory:'
+    timeout-minutes: 10
+
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,36 +34,40 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          tools: composer:v2
-          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
 
-      - name: Verificar delta exacto del candidato
+      - name: Verificar delta exacto
         shell: bash
         run: |
           set -euo pipefail
+
           test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-          git merge-base --is-ancestor "$BACKEND_BASE" "$BACKEND_CANDIDATO"
+
+          git merge-base --is-ancestor \
+            "$BACKEND_BASE" "$BACKEND_CANDIDATO"
 
           mkdir -p resultados
 
           printf '%s\n' \
-            'app/Services/SaldoDevolucionMixta.php' \
-            'tests/saldo_devolucion_mixta_v109g3b1.php' \
+            'app/Services/GrafoReferenciasDevolucion.php' \
+            'tests/grafo_referencias_devolucion_v109g3b2a.php' \
             | sort > "$RUNNER_TEMP/esperados.txt"
 
-          git diff --name-only "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
+          git diff --name-only \
+            "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
             | sort > resultados/delta.txt
 
-          diff -u "$RUNNER_TEMP/esperados.txt" resultados/delta.txt
+          diff -u \
+            "$RUNNER_TEMP/esperados.txt" \
+            resultados/delta.txt
 
           while IFS= read -r p; do
             test "$(git diff --name-status "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$p" | cut -f1)" = A
             php -l "$p"
           done < resultados/delta.txt
 
-          echo V109G3B1_DELTA_OK
+          echo V109G3B2A_DELTA_OK
 
-      - name: Comprobar restricciones de seguridad
+      - name: Verificar guardas
         shell: bash
         run: |
           set -euo pipefail
@@ -73,7 +76,7 @@ jobs:
             "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
             -- config routes database .github
 
-          php -r '$c=require "config/devoluciones.php"; foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1); if(count($c)!==11)exit(1);'
+          php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
 
           php -r '$c=require "config/perdidas.php"; if(count($c)!==14)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
 
@@ -83,13 +86,42 @@ jobs:
 
           php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
 
-          echo V109G3B1_GUARDAS_OK
+          echo V109G3B2A_GUARDAS_OK
 
-      - name: Ejecutar exclusivamente prueba nueva
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rutahd-v109g3b2a-revision
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: error
+
+  sqlite:
+    name: V109G3B2A - SQLite aislado
+    needs: [revision]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BACKEND_CANDIDATO }}
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
+
+      - name: Ejecutar solamente prueba nueva
         shell: bash
         run: |
           set -euo pipefail
 
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
           test ! -f .env
           test "$DB_CONNECTION:$DB_DATABASE" = 'sqlite::memory:'
 
@@ -98,37 +130,135 @@ jobs:
             --prefer-dist \
             --no-progress
 
-          php tests/saldo_devolucion_mixta_v109g3b1.php \
-            | tee resultados/conciliacion.log
+          mkdir -p resultados
+
+          php tests/grafo_referencias_devolucion_v109g3b2a.php \
+            | tee resultados/grafo.log
 
           grep -Fx \
-            V109G3B1_CONCILIACION_OK \
-            resultados/conciliacion.log
+            V109G3B2A_GRAFO_OK \
+            resultados/grafo.log
 
-      - name: Registrar resultado y continuidad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109g3b2a-sqlite
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn
+
+  mariadb:
+    name: V109G3B2A - MariaDB aislado
+    needs: [revision]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
+          MARIADB_ROOT_HOST: '%'
+          MARIADB_DATABASE: rutahyd_v109g3b2a_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USERNAME: root
+      DB_PASSWORD: temporal_ci_solamente
+      DB_DATABASE: rutahyd_v109g3b2a_ci
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BACKEND_CANDIDATO }}
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
+
+      - name: Validar entorno aislado
         shell: bash
         run: |
           set -euo pipefail
 
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          test ! -f .env
+          test "$DB_CONNECTION" = mysql
+          test "$DB_HOST" = 127.0.0.1
+          test "$DB_PORT" = 3306
+          test "$DB_DATABASE" = rutahyd_v109g3b2a_ci
+
+      - name: Ejecutar solamente prueba nueva
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          composer install \
+            --no-interaction \
+            --prefer-dist \
+            --no-progress
+
+          mkdir -p resultados
+
+          php tests/grafo_referencias_devolucion_v109g3b2a.php \
+            | tee resultados/grafo.log
+
+          grep -Fx \
+            V109G3B2A_GRAFO_OK \
+            resultados/grafo.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109g3b2a-mariadb
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn
+
+  cierre:
+    name: V109G3B2A - Cierre de validacion
+    needs: [revision, sqlite, mariadb]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Registrar continuidad
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p resultados
+
           printf '%s\n' \
-            'V109G3B1_VALIDACION_OK' \
-            'Conciliacion cruzada sobre referencias normalizadas.' \
-            'Pruebas anteriores acreditadas: 46299901828 y 46301244856.' \
+            'V109G3B2A_VALIDACION_OK' \
+            'Grafo documental validado en SQLite y MariaDB.' \
+            'Delta y restricciones verificados.' \
+            'G3A acreditado: 46301244856.' \
+            'G3B1 acreditado: 46307634150.' \
             'No se repiten pruebas anteriores.' \
-            'No acredita documentos comerciales reales.' \
+            'No acredita vinculo comercial real.' \
             'No habilita escrituras de inventario.' \
-            'G3B2 lector transaccional pendiente.' \
-            'Sin DDL ni modificaciones productivas.' \
-            'Sin paquete publicable.' \
+            'G3B2B pendiente.' \
+            'Sin DDL productivo ni publicacion.' \
             "Backend candidato: $BACKEND_CANDIDATO" \
             > resultados/ESTADO.txt
 
           cat resultados/ESTADO.txt
 
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: rutahd-v109g3b1-validacion
+          name: rutahd-v109g3b2a-cierre
           path: resultados/
           retention-days: 30
-          if-no-files-found: warn
+          if-no-files-found: error

@@ -19,6 +19,7 @@ class AjustesGeneralesControlador extends Controller
         return (new PlanAjusteGeneral())->calcular($m,$cantidad,$stock,$cpp);
     }
     protected function tipoKardex(object $o): int {return (int)$o->motivo_codigo_snapshot===102?2:1;}
+    protected function documentoKardex(object $o): ?int {return null;}
     protected function evaluacionAviso(array $plan): string {return 'NO_APLICA';}
     protected function verificarTributario(object $o,array $plan): void {}
     protected function cabeceraReferencia(array $plan): array {return [];}
@@ -210,7 +211,7 @@ class AjustesGeneralesControlador extends Controller
             if(!$stockId)$stockId=DB::table('stock')->insertGetId(['producto_id'=>$l->producto_id,'bodega_id'=>$l->bodega_id,'disponible'=>0,'transito'=>0,'comprometido'=>0,'cantidad_fisica'=>0]);
             $movement=DB::table('kardex')->insertGetId([
                 'sucursal_id'=>$sid,'producto_id'=>$l->producto_id,'bodega_id'=>$l->bodega_id,
-                'tipo_documento_id'=>null,'folio_documento'=>$o->numero_interno,'tipo_movimiento'=>$this->tipoKardex($o),
+                'tipo_documento_id'=>$this->documentoKardex($o),'folio_documento'=>$o->numero_interno,'tipo_movimiento'=>$this->tipoKardex($o),
                 'cantidad_anterior'=>$plan['disponible_anterior'],'cantidad_documento'=>$plan['cantidad'],'cantidad_actual'=>$plan['disponible_actual'],
                 'transito_anterior'=>$plan['transito'],'transito_actual'=>$plan['transito'],'comprometido_anterior'=>$plan['comprometido'],'comprometido_actual'=>$plan['comprometido'],
                 'fisico_anterior'=>$plan['fisico_anterior'],'fisico_actual'=>$plan['fisico_actual'],'costo_unitario_neto'=>$plan['costo_unitario_snapshot'],

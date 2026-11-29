@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Validacion aislada V109G3A
+name: Ruta H&D - Validacion focalizada V109G3A-R1
 on:
   workflow_dispatch:
 permissions:
@@ -8,7 +8,8 @@ concurrency:
   group: rutahd-validacion-v109g3a
   cancel-in-progress: false
 env:
-  BACKEND_CANDIDATO: '5a125d963669bb8c30fad00761ebacb01f6c627d'
+  BACKEND_CANDIDATO: '8c767bdc4f5ae4e47b0e51426484df08651cfea9'
+  CANDIDATO_ANTERIOR: '5a125d963669bb8c30fad00761ebacb01f6c627d'
   BACKEND_BASE: 'f0f621a82d953b4a718bb09245cfa9c769c7d92f'
   APP_ENV: testing
   APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
@@ -17,11 +18,11 @@ env:
   QUEUE_CONNECTION: sync
   MAIL_MAILER: log
 jobs:
-  sqlite:
-    name: Devoluciones - SQLite aislado
+  mixto:
+    name: V109G3A-R1 - Prueba mixta pendiente
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     env:
       DB_CONNECTION: sqlite
       DB_DATABASE: ':memory:'
@@ -29,108 +30,46 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.BACKEND_CANDIDATO }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
-      - name: Instalar dependencias y ejecutar solo pruebas G nuevas
+      - name: Verificar correccion focalizada
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          git merge-base --is-ancestor "$CANDIDATO_ANTERIOR" "$BACKEND_CANDIDATO"
+          test "$(git diff --name-only "$CANDIDATO_ANTERIOR" "$BACKEND_CANDIDATO")" = "tests/plan_devolucion_mixta_v109g3a.php"
+          test "$(git diff --numstat "$CANDIDATO_ANTERIOR" "$BACKEND_CANDIDATO" | cut -f1)" = "1"
+          test "$(git diff --numstat "$CANDIDATO_ANTERIOR" "$BACKEND_CANDIDATO" | cut -f2)" = "1"
+          php -l tests/plan_devolucion_mixta_v109g3a.php
+          echo CORRECCION_FOCALIZADA_OK
+      - name: Ejecutar exclusivamente prueba pendiente
+        shell: bash
+        run: |
+          set -euo pipefail
           test ! -f .env
           test "$DB_CONNECTION:$DB_DATABASE" = 'sqlite::memory:'
           composer install --no-interaction --prefer-dist --no-progress
           mkdir -p resultados
-          run_test() {
-            local script="$1" marker="$2"
-            php -l "tests/$script.php"
-            php "tests/$script.php" | tee "resultados/$script.log"
-            grep -Fx "$marker" "resultados/$script.log"
-          }
-          run_test plan_devoluciones_v109g1 V109G1_G2A_DEVOLUCIONES_OK
-          run_test referencia_devolucion_v109g2b1 V109G2B1_ORIGEN_OK
-          run_test referencia_compra_devolucion_v109g2b2a V109G2B2A_COMPRA_OK
-          run_test historial_devoluciones_v109g2b2b V109G2B2B_HISTORIAL_OK
-          run_test plan_devolucion_mixta_v109g3a V109G3A_MIXTO_OK
+          php tests/plan_devolucion_mixta_v109g3a.php | tee resultados/mixto.log
+          grep -Fx V109G3A_MIXTO_OK resultados/mixto.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g3a-pruebas-sqlite
+          name: rutahd-v109g3a-r1-prueba-mixta
           path: resultados/
           retention-days: 30
           if-no-files-found: warn
-  mariadb:
-    name: Devoluciones - MariaDB aislado
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    services:
-      mariadb:
-        image: mariadb:11.4
-        env:
-          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
-          MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109g2b1_ci
-        ports: ['3306:3306']
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s --health-timeout=5s --health-retries=20
-    env:
-      DB_CONNECTION: mysql
-      DB_HOST: 127.0.0.1
-      DB_PORT: '3306'
-      DB_USERNAME: root
-      DB_PASSWORD: temporal_ci_solamente
-      DB_DATABASE: rutahyd_v109g2b1_ci
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BACKEND_CANDIDATO }}
-          persist-credentials: false
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer:v2
-          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
-      - name: Instalar dependencias y ejecutar tres pruebas de persistencia aislada
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-          test ! -f .env
-          test "$DB_CONNECTION:$DB_HOST:$DB_PORT" = 'mysql:127.0.0.1:3306'
-          composer install --no-interaction --prefer-dist --no-progress
-          mkdir -p resultados
-          run_test() {
-            local script="$1" marker="$2"
-            php -l "tests/$script.php"
-            php "tests/$script.php" | tee "resultados/$script.log"
-            grep -Fx "$marker" "resultados/$script.log"
-          }
-          create_db() {
-            export DB_DATABASE="rutahyd_v109${1}_ci"
-            php -r '$db=getenv("DB_DATABASE"); if(!preg_match("/^rutahyd_v109(?:g2b1|g2b2a|g2b2b)_ci$/D",$db)||getenv("DB_HOST")!=="127.0.0.1"||getenv("DB_PORT")!=="3306")exit(1); $pdo=new PDO("mysql:host=127.0.0.1;port=3306",getenv("DB_USERNAME"),getenv("DB_PASSWORD"),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]); $pdo->exec("CREATE DATABASE IF NOT EXISTS `".$db."` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
-          }
-          create_db g2b1
-          run_test referencia_devolucion_v109g2b1 V109G2B1_ORIGEN_OK
-          create_db g2b2a
-          run_test referencia_compra_devolucion_v109g2b2a V109G2B2A_COMPRA_OK
-          create_db g2b2b
-          run_test historial_devoluciones_v109g2b2b V109G2B2B_HISTORIAL_OK
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rutahd-v109g3a-pruebas-mariadb
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: warn
+
   revision:
-    name: Delta exacto y guardas - sin paquete publicable
+    name: V109G3A-R1 - Delta y guardas pendientes
     if: github.ref == 'refs/heads/main'
-    needs: [sqlite, mariadb]
+    needs: [mixto]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -142,7 +81,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-      - name: Verificar delta cerrado, sintaxis y guardas de seguridad
+      - name: Verificar delta exacto y restricciones
         shell: bash
         run: |
           set -euo pipefail
@@ -177,11 +116,21 @@ jobs:
           php -r '$c=require "config/conteos.php"; if($c["escrituras"]!==false||$c["estado_confirmado"]!==null||$c["estado_anulado"]!==null||$c["alcance_selectivo_verificado"]!==false||$c["conteo_ciego_verificado"]!==false)exit(1);'
           php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
           git diff --exit-code "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- routes database .github
-          printf '%s\n' 'V109G3A_DELTA_GUARDAS_OK' 'Validacion parcial de motores y lectores; NO PUBLICAR.' 'Sin frontend, rutas, controlador de devoluciones ni persistencia de nuevas operaciones.' 'G3B/G4/G5/G6 y contratos reales pendientes.' "Backend candidato: $BACKEND_CANDIDATO" "Base GitHub: $BACKEND_BASE" > resultados/ESTADO.txt
+          printf '%s\n' \
+            'V109G3A_DELTA_GUARDAS_OK' \
+            'V109G3A-R1: validacion focalizada.' \
+            'Evidencia anterior: run 46299901828.' \
+            'Cuatro pruebas SQLite y tres MariaDB acreditadas previamente.' \
+            'Prueba mixta ejecutada en R1.' \
+            'Sin paquete publicable.' \
+            'G3B/G4/G5/G6 pendientes.' \
+            'Sin modificaciones productivas.' \
+            "Backend candidato: $BACKEND_CANDIDATO" \
+            > resultados/ESTADO.txt
           cat resultados/ESTADO.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g3a-revision-no-publicable
+          name: rutahd-v109g3a-r1-revision
           path: resultados/
           retention-days: 30
           if-no-files-found: error

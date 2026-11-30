@@ -1,49 +1,32 @@
-name: Ruta H&D - Publicaciones
+
+name: Ruta H&D - Publicacion V109G6D
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version del paquete (ej. V109F6B)'
-        required: true
-        type: string
-        default: 'V109F6B'
-      run_id:
-        description: 'ID de la ejecucion que genero el paquete'
-        required: true
-        type: string
-        default: '46210408667'
-      artifact_id:
-        description: 'ID del artefacto que contiene el paquete ZIP'
-        required: true
-        type: string
-        default: '15289531526'
-      sha256:
-        description: 'SHA256 del ZIP, 64 caracteres hexadecimales'
-        required: true
-        type: string
-        default: '6f69d1ab6deddd796325014ca8448589273fab4fd1036030f0eaab0ecb05009f'
-
       modo:
-        description: 'Verificar sin escritura o publicar V109F6B'
+        description: Verificar o publicar
         required: true
         type: choice
         options:
           - verificar
           - publicar
         default: verificar
+
       confirmacion:
-        description: 'Para publicar escribir PUBLICAR-V109F6B; vacio para verificar'
+        description: Solo para publicar escribir PUBLICAR-V109G6D
         required: false
         type: string
         default: ''
+
       verificacion_run:
-        description: 'Run exitoso en modo verificar de este paquete; vacio al verificar'
+        description: ID de verificacion exitosa, solo para publicar
         required: false
         type: string
         default: ''
+
       copia_archivada:
-        description: 'Confirmo copia cifrada de la verificacion fuera de GitHub (solo publicar)'
+        description: Confirmo respaldo cifrado fuera de GitHub
         required: true
         type: boolean
         default: false
@@ -57,212 +40,141 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validacion:
-    name: PUB07 - Verificacion final y publicacion autorizada V109F6B
+  publicacion:
+    name: V109G6D - Verificacion y publicacion protegida
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    if: github.ref == 'refs/heads/main'
+
     env:
-      VERSION: ${{ inputs.version }}
-      SOURCE_RUN: ${{ inputs.run_id }}
-      ARTIFACT_ID: ${{ inputs.artifact_id }}
-      EXPECTED_SHA: ${{ inputs.sha256 }}
+      VERSION: V109G6D
+      SOURCE_RUN: '46339371260'
+      ARTIFACT_ID: '15340769906'
+      EXPECTED_SHA: 'c874c338366e6982c44f523dcb16f226c89b328c5b6f0727df34befa52378737'
+      SCRIPT_COMMIT: 'aed552c669b2f9b14f6f1160c35c46f40a38bbff'
       MODO: ${{ inputs.modo }}
       CONFIRMACION: ${{ inputs.confirmacion }}
       VERIFIED_RUN: ${{ inputs.verificacion_run }}
       ARCHIVED: ${{ inputs.copia_archivada }}
+
     steps:
-      - name: Comprobar parametros y origen del artefacto
+      - name: Verificar autorizacion y paquete de origen
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^V[0-9][A-Z0-9]{0,30}$ ]]
-          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
-          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,19}$ ]]
-          [[ "$EXPECTED_SHA" =~ ^[a-fA-F0-9]{64}$ ]]
+
           test "$GITHUB_REPOSITORY" = 'msanzana/rutahyd2'
-          test "$VERSION:$SOURCE_RUN:$ARTIFACT_ID:${EXPECTED_SHA,,}" = 'V109F6B:46210408667:15289531526:6f69d1ab6deddd796325014ca8448589273fab4fd1036030f0eaab0ecb05009f'
-          if [[ "$MODO" == publicar ]]; then
-            test "$CONFIRMACION" = PUBLICAR-V109F6B
-            [[ "$VERIFIED_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
-            test "$ARCHIVED" = true || { echo "Falta confirmar copia externa cifrada"; exit 1; }
-            test "$VERIFIED_RUN" != "$GITHUB_RUN_ID"
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > verificacion.json
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > actual.json
-            python3 - <<'PYCHECK'
-          import json, os
+          test "$GITHUB_REF" = 'refs/heads/main'
+
+          python3 - <<'PY'
           from datetime import datetime, timezone
-          assert datetime(2026,11,28,8,14,tzinfo=timezone.utc) <= datetime.now(timezone.utc) < datetime(2026,12,28,8,14,tzinfo=timezone.utc), "Auditoria de clave vencida"
-          a=json.load(open('verificacion.json')); b=json.load(open('actual.json'))
-          assert a['status']=='completed' and a['conclusion']=='success' and a['head_branch']=='main'
-          assert a['workflow_id']==b['workflow_id'] and a['event']=='workflow_dispatch'
-          assert a['id']==int(os.environ['VERIFIED_RUN'])
-          PYCHECK
+          now = datetime.now(timezone.utc)
+          assert datetime(2026,11,28,8,14,tzinfo=timezone.utc) <= now
+          assert now < datetime(2026,12,28,8,14,tzinfo=timezone.utc), 'Auditoria de clave vencida'
+          PY
+
+          if [[ "$MODO" == publicar ]]; then
+            test "$CONFIRMACION" = PUBLICAR-V109G6D
+            test "$ARCHIVED" = true
+            [[ "$VERIFIED_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+            test "$VERIFIED_RUN" != "$GITHUB_RUN_ID"
+
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" \
+              > verificacion.json
+
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              > actual.json
+
+            python3 - <<'PY'
+          import json, os
+          a = json.load(open('verificacion.json'))
+          b = json.load(open('actual.json'))
+          assert a['status'] == 'completed'
+          assert a['conclusion'] == 'success'
+          assert a['head_branch'] == 'main'
+          assert a['workflow_id'] == b['workflow_id']
+          assert a['event'] == 'workflow_dispatch'
+          assert a['id'] == int(os.environ['VERIFIED_RUN'])
+          PY
+
             previous_commit=$(jq -r .head_sha verificacion.json)
             workflow='.github/workflows/rutahd-publicacion.yml'
+
             test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$previous_commit" --jq .sha)" = "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$GITHUB_SHA" --jq .sha)"
           else
-            test "$MODO" = verificar && test -z "$CONFIRMACION" && test -z "$VERIFIED_RUN" && test "$ARCHIVED" = false
+            test "$MODO" = verificar
+            test -z "$CONFIRMACION"
+            test -z "$VERIFIED_RUN"
+            test "$ARCHIVED" = false
           fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" \
+            > run.json
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" \
+            > artifacts.json
+
           python3 - <<'PY'
           import json, os
-          from pathlib import Path
-          run = json.loads(Path('run.json').read_text())
-          pages = json.loads(Path('artifacts.json').read_text())
-          assert str(run['id']) == os.environ['SOURCE_RUN']
-          assert run['head_sha']=='a62be54a3319a660ef3bd9d97199bc3e0d309a4b' and run['head_branch']=='main'
-          assert run['status'] == 'completed' and run['conclusion'] == 'success', 'Ejecucion de origen no exitosa'
-          expected_name = 'rutahd-' + os.environ['VERSION'].lower() + '-paquete-revision'
-          matches = [a for p in pages for a in p['artifacts'] if str(a['id']) == os.environ['ARTIFACT_ID']]
-          assert len(matches) == 1, 'Artefacto no pertenece a la ejecucion indicada'
+
+          run = json.load(open('run.json'))
+          artifacts = json.load(open('artifacts.json'))
+
+          assert run['id'] == int(os.environ['SOURCE_RUN'])
+          assert run['head_sha'] == '28355fce578e715f85c5c363f8d4add53b581ee3'
+          assert run['head_branch'] == 'main'
+          assert run['status'] == 'completed'
+          assert run['conclusion'] == 'success'
+
+          matches = [
+              a for a in artifacts['artifacts']
+              if str(a['id']) == os.environ['ARTIFACT_ID']
+          ]
+
+          assert len(matches) == 1
+
           a = matches[0]
-          assert a['name'] == expected_name, 'Nombre de artefacto no corresponde a la version'
-          assert a['expired'] is False, 'Artefacto vencido'
-          assert a['digest'] == 'sha256:' + os.environ['EXPECTED_SHA'].lower(), 'SHA256 de metadatos no coincide'
-          assert 0 < a['size_in_bytes'] <= 50 * 1024 * 1024, 'Tamano de paquete fuera de limite'
-          print('ORIGEN Y METADATOS CORRECTOS')
+
+          assert a['name'] == 'rutahd-v109g6d-paquete-revision'
+          assert a['expired'] is False
+          assert a['size_in_bytes'] == 145343
+          assert a['digest'] == 'sha256:' + os.environ['EXPECTED_SHA']
+
+          print('V109G6D_ORIGEN_AUTORIZADO')
           PY
-      - name: Descargar ZIP y comprobar SHA256 externo
+
+      - name: Descargar y comprobar paquete
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --max-time 120 --max-filesize 52428800 \
+
+          curl --fail --silent --show-error --location \
+            --proto '=https' \
+            --proto-redir '=https' \
+            --max-time 120 \
+            --max-filesize 52428800 \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H 'Accept: application/vnd.github+json' \
-            -H 'X-GitHub-Api-Version: 2022-11-28' \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
             --output paquete.zip
-          printf '%s  paquete.zip\n' "${EXPECTED_SHA,,}" | sha256sum --check --strict
-      - name: Validar estructura, rutas y manifiesto completo
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, os, re, stat, zipfile
-          from pathlib import Path
-          def check(condition, message):
-              if not condition:
-                  raise SystemExit(message)
-          def allowed(name):
-              if name in {'ESTADO.txt', 'SHA256SUMS'}:
-                  return True
-              parts = name.split('/')
-              if len(parts) < 3 or parts[0] not in {'candidato', 'referencia'}:
-                  return False
-              if not all(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', p) for p in parts):
-                  return False
-              if any(p.lower() in {'vendor', 'node_modules', 'storage', 'secrets', 'credentials', 'database', 'tests', 'backups'} for p in parts):
-                  return False
-              if any(re.search(r'(?i)(?:^|[_.-])(secret|credential|password|private[_-]?key|env)(?:[_.-]|$)', p) for p in parts):
-                  return False
-              relative = '/'.join(parts[2:])
-              if parts[1] == 'backend':
-                  return relative == 'routes/api.php' or (relative.startswith(('app/', 'config/')) and relative.endswith('.php'))
-              if parts[1] == 'frontend':
-                  return relative == 'index.html' or (relative.startswith('assets/') and Path(relative).suffix.lower() in {'.js', '.css', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.woff2', '.ico'})
-              return False
-          with zipfile.ZipFile('paquete.zip') as z:
-              entries = z.infolist()
-              check(0 < len(entries) <= 2000, 'Cantidad de entradas fuera de limite')
-              check(sum(e.file_size for e in entries) <= 100 * 1024 * 1024, 'ZIP expandido demasiado grande')
-              files = {}
-              seen = set()
-              for e in entries:
-                  name = e.filename.rstrip('/')
-                  check(name and all(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', p) for p in name.split('/')), 'Ruta insegura')
-                  check(name.lower() not in seen, 'Ruta duplicada o colision de mayusculas')
-                  seen.add(name.lower())
-                  mode = stat.S_IFMT(e.external_attr >> 16)
-                  check(mode in {0, stat.S_IFREG, stat.S_IFDIR}, 'Enlace o archivo especial no permitido')
-                  check(not (e.flag_bits & 1), 'Archivo cifrado no permitido')
-                  if e.is_dir():
-                      check(name.split('/')[0] in {'candidato', 'referencia'} and len(name.split('/')) <= 20, 'Directorio no permitido')
-                      continue
-                  check(mode != stat.S_IFDIR and allowed(name), 'Archivo fuera del alcance permitido: ' + name)
-                  files[name] = z.read(e)
-          check({'ESTADO.txt','SHA256SUMS'} <= files.keys(), 'Metadatos de paquete incompletos')
-          estado = files['ESTADO.txt'].decode('utf-8')
-          check(estado.splitlines() and estado.splitlines()[0].startswith(os.environ['VERSION'] + ':'), 'Version del paquete no coincide')
-          manifest = {}
-          for line in files['SHA256SUMS'].decode('ascii').splitlines():
-              match = re.fullmatch(r'([0-9a-f]{64}) [ *](\S+)', line)
-              check(match is not None, 'Linea de manifiesto invalida')
-              digest, name = match.groups()
-              check(name not in manifest and name not in {'ESTADO.txt', 'SHA256SUMS'}, 'Entrada de manifiesto duplicada o invalida')
-              manifest[name] = digest
-          payload = set(files) - {'ESTADO.txt', 'SHA256SUMS'}
-          check(set(manifest) == payload, 'El manifiesto no cubre exactamente todos los archivos')
-          for name, digest in manifest.items():
-              check(hashlib.sha256(files[name]).hexdigest() == digest, 'Hash incorrecto: ' + name)
-          candidate = {p for p in payload if p.startswith('candidato/')}
-          reference = {p for p in payload if p.startswith('referencia/')}
-          check(candidate and reference, 'Faltan candidatos o referencias')
-          check(all('candidato/' + p.removeprefix('referencia/') in candidate for p in reference), 'Referencia sin candidato')
-          backend = sum(p.startswith('candidato/backend/') for p in candidate)
-          frontend = sum(p.startswith('candidato/frontend/') for p in candidate)
-          allowed_paths = {
-              'backend/app/Http/Controllers/AjustesGeneralesControlador.php',
-              'backend/app/Http/Controllers/MermasInventarioControlador.php',
-              'backend/app/Http/Controllers/PerdidasEspecialesControlador.php',
-              'backend/app/Http/Controllers/RecuperacionesPerdidaControlador.php',
-              'backend/app/Http/Controllers/RevisionTributariaPerdidasControlador.php',
-              'backend/app/Services/LectorRecuperacionPerdida.php',
-              'backend/app/Services/PlanPerdidaEspecial.php',
-              'backend/app/Services/PlanPerdidaInventario.php',
-              'backend/app/Services/PlanRecuperacionPerdida.php',
-              'backend/app/Services/ReferenciaPerdidaInventario.php',
-              'backend/app/Services/ResolverEvaluacionPerdida.php',
-              'backend/config/perdidas.php',
-              'backend/routes/api.php',
-              'frontend/assets/js/app-produccion.js',
-              'frontend/assets/js/catalogos-api.js',
-              'frontend/assets/js/inventario-v104.js',
-              'frontend/index.html',
-          }
-          check((backend, frontend)==(13,4) and candidate=={'candidato/'+p for p in allowed_paths}, 'Alcance V109F6B incorrecto')
-          check(reference=={'referencia/backend/app/Http/Controllers/AjustesGeneralesControlador.php','referencia/backend/routes/api.php','referencia/frontend/assets/js/app-produccion.js','referencia/frontend/assets/js/catalogos-api.js','referencia/frontend/assets/js/inventario-v104.js','referencia/frontend/index.html'}, 'Referencias V109F6B incorrectas')
-          out = Path('paquete')
-          out.mkdir(exist_ok=False)
-          for name, content in files.items():
-              target = out / name
-              target.parent.mkdir(parents=True, exist_ok=True)
-              target.write_bytes(content)
-          print(f'INTEGRIDAD CORRECTA: backend={backend}, frontend={frontend}, referencias={len(reference)}')
-          PY
-      - name: Comprobar sintaxis sin ejecutar codigo candidato
-        shell: bash
-        run: |
-          set -euo pipefail
-          php --version | head -n 1
-          node --version
-          if [[ -d paquete/candidato/backend ]]; then
-            find paquete/candidato/backend -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
-          fi
-          if [[ -d paquete/candidato/frontend ]]; then
-            find paquete/candidato/frontend -type f -name '*.js' -print0 | xargs -0 -r -n 1 node --check
-          fi
-          php -r '$c=require "paquete/candidato/backend/config/perdidas.php"; if(count($c)!==14)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
-      - name: Registrar resultado PUB03
-        shell: bash
-        run: |
-          set -euo pipefail
-          {
-            echo '## PUB03 — Validacion del paquete'
-            echo "- Version: $VERSION"
-            echo "- Ejecucion de origen: $SOURCE_RUN"
-            echo "- Artefacto: $ARTIFACT_ID"
-            echo "- SHA256 ZIP: ${EXPECTED_SHA,,}"
-            echo '- Resultado: origen, integridad, rutas, manifiesto y sintaxis conformes.'
-            echo '- Alcance: solo validacion. Sin FTPS, respaldo remoto, DDL ni publicacion.'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Obtener clave publica de respaldo fijada
+
+          printf '%s  paquete.zip\n' "$EXPECTED_SHA" \
+            | sha256sum --check --strict
+
+      - name: Obtener scripts de publicacion fijados
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SCRIPT_COMMIT }}
+          path: fuente-publicador
+          sparse-checkout: deployment/scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Obtener clave publica de respaldo
         uses: actions/checkout@v4
         with:
           ref: 31e6c63b18dba39599853bc315e89879c06d0bb5
@@ -270,15 +182,63 @@ jobs:
           sparse-checkout: deployment/keys/rutahd-respaldo-public-20261128.pem
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Obtener respaldo de verificacion aprobado
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verificar scripts e integridad del paquete
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+
+          test "$(git -C fuente-publicador rev-parse HEAD)" = "$SCRIPT_COMMIT"
+
+          SRC='fuente-publicador/deployment/scripts'
+
+          python3 -m py_compile \
+            "$SRC/pub-v109g6d-package.py" \
+            "$SRC/pub-v109g6d-preflight.py" \
+            "$SRC/pub-v109g6d-transaction.py"
+
+          node --check "$SRC/pub-v109g6d-http.cjs"
+
+          python3 "$SRC/pub-v109g6d-package.py"
+
+          find paquete/candidato/backend \
+            -type f -name '*.php' -print0 \
+            | xargs -0 -r -n 1 php -l
+
+          find paquete/candidato/frontend \
+            -type f -name '*.js' -print0 \
+            | xargs -0 -r -n 1 node --check
+
+          cp "$SRC/pub-v109g6d-preflight.py" \
+            "$RUNNER_TEMP/pub07-preflight.py"
+
+          cp "$SRC/pub-v109g6d-transaction.py" \
+            "$RUNNER_TEMP/pub07-transaction.py"
+
+          cp "$SRC/pub-v109g6d-http.cjs" \
+            "$RUNNER_TEMP/pub07-http.cjs"
+
+          echo V109G6D_INTEGRIDAD_OK
+
+      - name: Obtener respaldo de verificacion anterior
         if: inputs.modo == 'publicar'
         uses: actions/download-artifact@v4
         with:
-          name: rutahd-pub07-respaldo-${{ inputs.version }}-${{ inputs.verificacion_run }}
+          name: rutahd-pub07-respaldo-${{ env.VERSION }}-${{ inputs.verificacion_run }}
           run-id: ${{ inputs.verificacion_run }}
           github-token: ${{ github.token }}
           path: respaldo-verificado
-      - name: Obtener resultado de verificacion aprobado
+
+      - name: Obtener resultado de verificacion anterior
         if: inputs.modo == 'publicar'
         uses: actions/download-artifact@v4
         with:
@@ -286,67 +246,30 @@ jobs:
           run-id: ${{ inputs.verificacion_run }}
           github-token: ${{ github.token }}
           path: resultado-verificado
-      - name: Preparar servidor FTPS local de ensayo
+
+      - name: Preparar entorno de ensayo aislado
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m venv --system-site-packages "$RUNNER_TEMP/pub06-venv"
-          "$RUNNER_TEMP/pub06-venv/bin/python" -m pip install --disable-pip-version-check 'pyftpdlib==2.0.1' 'pyOpenSSL==25.1.0'
-      - name: Preparar comprobacion HTTPS con navegador real
-        shell: bash
-        run: |
-          set -euo pipefail
+
+          python3 -m venv --system-site-packages \
+            "$RUNNER_TEMP/pub06-venv"
+
+          "$RUNNER_TEMP/pub06-venv/bin/python" \
+            -m pip install \
+            --disable-pip-version-check \
+            'pyftpdlib==2.0.1' \
+            'pyOpenSSL==25.1.0'
+
           command -v google-chrome
-          npm install --prefix "$RUNNER_TEMP/pub07-browser" --no-audit --no-fund playwright-core@1.56.1
-          cat > "$RUNNER_TEMP/pub07-http.cjs" <<'JS'
-          const { chromium } = require(process.env.RUNNER_TEMP + '/pub07-browser/node_modules/playwright-core');
-          const fs = require('node:fs');
-          const crypto = require('node:crypto');
-          const { execFileSync } = require('node:child_process');
-          const origin = 'https://rutahyd2.free.nf';
-          const phase = process.argv[2];
-          const plan = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).plan;
-          const hash = x => crypto.createHash('sha256').update(x).digest('hex');
-          async function main() {
-            if (!['antes','despues','restaurado'].includes(phase)) throw Error('fase no permitida');
-            const exe = execFileSync('which', ['google-chrome'], {encoding:'utf8'}).trim();
-            const browser = await chromium.launch({executablePath:exe, headless:true});
-            try {
-              const ctx = await browser.newContext({ignoreHTTPSErrors:false, serviceWorkers:'block'});
-              const page = await ctx.newPage();
-              // Normal navigation only; allow hosting's browser page to finish normally.
-              await page.goto(origin+'/', {waitUntil:'domcontentloaded',timeout:25000});
-              const visit = async (path, status, json=false) => {
-                const response = await page.goto(origin+path+(path.includes('?')?'&':'?')+'pub07='+process.env.GITHUB_RUN_ID+'-'+phase, {waitUntil:'domcontentloaded',timeout:25000});
-                if (!response || new URL(response.url()).origin!==origin || response.status()!==status) throw Error('HTTP no conforme: '+path);
-                if(json) { const j=JSON.parse(await response.text()); if(j.estado!=='disponible'||j.version!=='v2-es') throw Error('Estado API no conforme'); }
-                console.log('HTTP_OK '+phase+' '+path+' '+status);
-              };
-              await visit('/api/v1/estado',200,true);
-              for (const p of ['/api/v1/contexto-sucursal','/api/v1/ordenes-compra','/api/v1/inventario/ajustes-rapidos']) await visit(p,401);
-              for (const p of ['/api/v1/inventario/ajustes','/api/v1/inventario/traspasos','/api/v1/inventario/conteos']) await visit(p,401);
-              await visit('/api/v1/inventario/reservas/capacidades',401);
-              for (const p of ['/api/v1/inventario/mermas','/api/v1/inventario/perdidas-especiales','/api/v1/inventario/recuperaciones-perdidas']) {
-                await visit(p+'/capacidades',phase==='despues'?401:404);
-                await visit(p,404); await visit(p+'/1',404);
-              }
-              await visit('/api/v1/inventario/perdidas/1/revision-tributaria',404);
-              await visit('/api/v1/inventario/recuperaciones-perdidas/origenes',404);
-              for (const p of ['/api/v1/inventario/reservas','/api/v1/inventario/reservas/1','/api/v1/inventario/reservas/1/pdf']) await visit(p,404);
-              // Validate the actual published frontend bytes served over HTTPS, not just FTP.
-              for(const r of plan.filter(r=>r.path.startsWith('frontend/'))) {
-                const expected=phase==='despues'?r.after_sha256:r.before_sha256;
-                if(expected===null) continue;
-                const path='/'+r.path.slice('frontend/'.length);
-                const resp=await ctx.request.get(origin+path+'?pub07='+process.env.GITHUB_RUN_ID+'-'+phase,{timeout:25000, maxRedirects:0});
-                if(resp.status()!==200||hash(await resp.body())!==expected) throw Error('Bytes HTTP no conformes: '+path);
-                console.log('FRONT_HTTP_OK '+phase+' '+path);
-              }
-            } finally { await browser.close(); }
-          }
-          main().catch(e=>{console.error('PUB07_HTTP_ERROR '+e.message);process.exitCode=1;});
-          JS
-      - name: Preflight FTPS de solo lectura y respaldo cifrado
+
+          npm install \
+            --prefix "$RUNNER_TEMP/pub07-browser" \
+            --no-audit \
+            --no-fund \
+            playwright-core@1.56.1
+
+      - name: Preflight FTPS y respaldo cifrado
         env:
           FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
         shell: bash
@@ -354,478 +277,70 @@ jobs:
           set -euo pipefail
           set +x
           umask 077
-          cat > "$RUNNER_TEMP/pub07-preflight.py" <<'PY'
-          import ftplib, ssl, os, io, hashlib, json, zipfile, posixpath, base64, secrets
-          from pathlib import Path
-          from cryptography.hazmat.primitives import hashes, serialization
-          from cryptography.hazmat.primitives.asymmetric import rsa, padding
-          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-          def sha(data):
-              return hashlib.sha256(data).hexdigest()
+          "$RUNNER_TEMP/pub06-venv/bin/python" \
+            "$RUNNER_TEMP/pub07-preflight.py"
 
-          def need(ok, message):
-              if not ok:
-                  raise SystemExit(message)
-
-          class ReadOnlyFTP:
-              def __init__(self, ftp):
-                  self.ftp = ftp
-                  self.listings = {}
-              def names(self, directory):
-                  if directory not in self.listings:
-                      self.ftp.cwd(directory)
-                      # Do not treat an error, timeout or ambiguous listing as absence.
-                      raw = self.ftp.nlst()
-                      names = set()
-                      for entry in raw:
-                          value = entry.rstrip('/')
-                          if value in {'.', '..', directory + '/.', directory + '/..'}:
-                              continue
-                          if '/' in value:
-                              need(posixpath.dirname(value) == directory, 'Listado FTPS ambiguo')
-                          name = posixpath.basename(value)
-                          need(name not in names and name != '', 'Listado FTPS duplicado o ambiguo')
-                          names.add(name)
-                      self.listings[directory] = names
-                  return self.listings[directory]
-              def read(self, path, allow_absent=False):
-                  parent, name = posixpath.split(path)
-                  # A missing parent is an error, not proof of an absent file.
-                  names = self.names(parent)
-                  need(name in names or not any(x.casefold() == name.casefold() for x in names), 'Colision de mayusculas en produccion')
-                  listed = name in names
-                  buffer = io.BytesIO()
-                  def collect(chunk):
-                      need(buffer.tell() + len(chunk) <= 50 * 1024 * 1024, 'Archivo remoto fuera de limite')
-                      buffer.write(chunk)
-                  try:
-                      self.ftp.retrbinary('RETR ' + path, collect)
-                  except ftplib.error_perm as exc:
-                      if allow_absent and not listed and buffer.tell() == 0 and str(exc).startswith('550'):
-                          return None
-                      raise SystemExit('No se pudo leer archivo remoto esperado: ' + path) from None
-                  need(listed, 'Archivo remoto no listado: ' + path)
-                  return buffer.getvalue()
-
-          def preflight(reader, package):
-              items, blobs, blockers = [], {}, []
-              total = 0
-              for candidate in sorted((package / 'candidato').rglob('*')):
-                  if not candidate.is_file():
-                      continue
-                  key = candidate.relative_to(package / 'candidato').as_posix()
-                  area, relative = key.split('/', 1)
-                  need(area in {'backend', 'frontend'}, 'Area de archivo inesperada')
-                  remote = ('/htdocs/api-v2/' if area == 'backend' else '/htdocs/') + relative
-                  ref = package / 'referencia' / key
-                  expected = sha(ref.read_bytes()) if ref.is_file() else None
-                  live = reader.read(remote, allow_absent=expected is None)
-                  digest = sha(live) if live is not None else None
-                  match = digest == expected
-                  item = dict(path=key, remote=remote, exists=live is not None, sha256=digest,
-                              reference_sha256=expected, candidate_sha256=sha(candidate.read_bytes()), match=match)
-                  items.append(item)
-                  if live is not None:
-                      blobs['archivos/' + key] = live
-                      total += len(live)
-                  if not match:
-                      blockers.append(key)
-                  print(('COINCIDE' if match else 'DIVERGE') + ' ' + key + (' [ausente]' if live is None else ''))
-                  need(total <= 100 * 1024 * 1024, 'Respaldo demasiado grande')
-              for label, path, marker in [('backend-guard', '/htdocs/api-v2/.htaccess', b'Require all denied'),
-                                           ('gateway', '/htdocs/api/index.php', b'rutahd2_api_ready')]:
-                  data = reader.read(path)
-                  need(data is not None, 'Proteccion remota ausente')
-                  blobs['protecciones/' + label] = data
-                  if marker not in data:
-                      blockers.append(label)
-                  items.append(dict(path=label, remote=path, exists=True, sha256=sha(data), protected=True, marker_present=marker in data))
-                  total += len(data)
-                  need(total <= 100 * 1024 * 1024, 'Respaldo demasiado grande')
-              need(items, 'No hay archivos para respaldar')
-              return items, blobs, blockers
-
-          def patch_html_v109f(data):
-              anchor=b'<button type="button" data-nav="bodega_reservas" class="nav-sublink" role="menuitem" hidden><span>Reservas de inventario</span></button>'
-              extra=b'<button type="button" data-nav="bodega_mermas" class="nav-sublink" role="menuitem" hidden><span>Mermas de inventario</span></button><button type="button" data-nav="bodega_perdidas_especiales" class="nav-sublink" role="menuitem" hidden><span>P\xc3\xa9rdidas y siniestros</span></button><button type="button" data-nav="bodega_recuperaciones" class="nav-sublink" role="menuitem" hidden><span>Recuperaciones de p\xc3\xa9rdidas</span></button>'
-              if data.count(anchor)!=1 or any(x in data for x in (b'data-nav="bodega_mermas"',b'data-nav="bodega_perdidas_especiales"',b'data-nav="bodega_recuperaciones"')):
-                  raise ValueError('Ancla o menus de perdidas no conformes')
-              out=data.replace(anchor,anchor+extra,1)
-              for name in ('catalogos-api.js','inventario-v104.js','app-produccion.js'):
-                  a=('src="assets/js/'+name+'?v=20261127-v109e6a"').encode()
-                  b=('src="assets/js/'+name+'?v=20261127-v109f6a"').encode()
-                  if out.count(a)!=1 or b in out: raise ValueError('Referencia cache no conforme: '+name)
-                  out=out.replace(a,b,1)
-              return out
-
-          def route_preview_v109f(live,base,candidate):
-              import subprocess,tempfile,re
-              from collections import Counter
-              def require(ok,msg):
-                  if not ok: raise ValueError(msg)
-              def subseq(old,new):
-                  it=iter(new);return all(any(x==line for x in it) for line in old)
-              def lines(data): return data.decode('utf-8').splitlines()
-              def routes(data):
-                  return Counter((m[1],m[3]) for m in re.finditer(r"Route::(get|post|put|patch|delete)\s*\(\s*(['\"])(.*?)\2",data.decode('utf-8')))
-              old,new,prod=routes(base),routes(candidate),routes(live);added=new-old
-              require(subseq(lines(base),lines(candidate)) and len(lines(candidate))-len(lines(base))==43,'Delta de 43 lineas no conforme')
-              require(not old-new and sum(added.values())==31 and not added&prod and all(v==1 for v in added.values()),'Colision o delta rutas no conforme')
-              with tempfile.TemporaryDirectory() as temp:
-                  paths=[Path(temp)/n for n in ('live','base','candidate')]
-                  for p,data in zip(paths,(live,base,candidate)):p.write_bytes(data)
-                  merge=subprocess.run(['git','merge-file','-p',*map(str,paths)],capture_output=True,timeout=30)
-                  require(merge.returncode==0,'Conflicto de rutas')
-                  result=merge.stdout
-                  require(routes(result)==prod+added and subseq(lines(live),lines(result)) and len(lines(result))-len(lines(live))==43,'No se preservan todas las lineas productivas')
-                  require(Counter(lines(result))-Counter(lines(live))==Counter(lines(candidate))-Counter(lines(base)),'Delta fusionado inesperado')
-                  target=Path(temp)/'merged.php';target.write_bytes(result)
-                  require(subprocess.run(['php','-l',str(target)],capture_output=True,timeout=30).returncode==0,'PHP fusionado no supera lint')
-                  return result
-
-          def reconcile_v109f(blobs,package,previews):
-              pins={'backend/routes/api.php':'c36a672a922e592dbfc7cc9ac7bd37c965f643bef7f782bc39fa134b90792b2a','frontend/index.html':'b537b2bc7e8967297bca7d1efb0c506887c1230b1b03fb8d5232faf0948d2559'}
-              results=[]
-              for name,pin in pins.items():
-                  item={'path':name,'reconciled':False}
-                  try:
-                      live=blobs['archivos/'+name];base=(package/'referencia'/name).read_bytes();candidate=(package/'candidato'/name).read_bytes()
-                      if sha(live)!=pin: raise ValueError('Produccion distinta de V109E6B acreditado')
-                      if name.startswith('backend/'):
-                          result=route_preview_v109f(live,base,candidate)
-                      else:
-                          if patch_html_v109f(base)!=candidate: raise ValueError('Delta HTML distinto del aprobado')
-                          result=patch_html_v109f(live)
-                      previews[name]=result
-                      item.update(reconciled=True,preview_sha256=sha(result),bytes=len(result))
-                  except (ValueError,KeyError,OSError,UnicodeError,RuntimeError) as exc:
-                      item['reason']=str(exc)
-                  print('RECONCILIACION '+json.dumps(item,sort_keys=True))
-                  results.append(item)
-              return results
-
-          def audit_dependencies(reader):
-              # Exact Git blob references from the pinned candidate, checked against remote bytes.
-              pins = {
-                  'app/Http/Controllers/OrdenesCompraControlador.php':'663d9bcbc08e63732197ffce3cb8186c3783f1e9',
-                  'app/Http/Middleware/AutorizarPermiso.php':'f244bd55a9a1d517a4755113eb1b703c9ae27fdb',
-                  'app/Services/ContextoCompras.php':'f91a4051ae911692175539f45c94b1d5d1530d95',
-                  'app/Services/CostoPromedioPonderado.php':'887a07dfd79217df9103b0cba54fc697e5515971',
-                  'app/Services/LibroComprasInterno.php':'d78b3f1100b0aae1a18195dcc2625b740aee176d',
-                  'bootstrap/app.php':'5d7e1150a7b4a0cdb611af4e6575c37bc1a07f2a',
-                  'composer.json':'837e28d6259d74c79dbe33698c2129cd74b6eb6e',
-                  'config/conteos.php':'ff0a25cc202d9c3ce016caee5c5faf6e4db245be',
-                  'config/traspasos.php':'7b01e4ac0354362f45b6151848c0f250c8770e70',
-                  'config/reservas.php':'d3cbebaff08e82048df10d647815288c10a74e8e',
-                  'app/Services/PlanAjusteGeneral.php':'1bce538d2891fb4ce2e0c6d2dcde910112b9b27d',
-                  'app/Services/BaseValorizadaInventario.php':'53934ca242705b0b918ff7278a1184373e1fceca',
-                  'app/Services/LectorBaseValorizadaInventario.php':'599472fcc94b72ec636cc1959cb086e38dd19abf',
-                  'app/Services/PlanStockTraspaso.php':'bb630bb2b194a3b4fed7eb6afffca1bfab33db7b',
-                  'app/Services/PlanCantidadesTraspaso.php':'7188b3533b52cde1e4442c65fde15346ea9a23ff',
-              }
-              checks=[]
-              for path, expected in pins.items():
-                  data=reader.read('/htdocs/api-v2/'+path)
-                  actual=hashlib.sha1(('blob '+str(len(data))+'\0').encode()+data).hexdigest()
-                  checks.append(dict(path=path, expected_blob=expected, actual_blob=actual, match=actual==expected))
-                  print('DEPENDENCIA '+path+' '+('OK' if actual==expected else 'DIVERGE'))
-              auto=reader.read('/htdocs/api-v2/vendor/autoload.php')
-              checks.append(dict(path='vendor/autoload.php', match=bool(auto and b'<?php' in auto), presence_only=True))
-              return checks
-
-          def prepare_plan(items, blobs, package, previews):
-              def rank(name):
-                  area, rel=name.split('/',1)
-                  if area=='backend': return (1 if rel=='routes/api.php' else 0, name)
-                  return (3 if rel=='index.html' else 2, name)
-              targets={}
-              initial={}
-              rows=[]
-              paths=sorted((x for x in items if not x.get('protected')),key=lambda x:rank(x['path']))
-              need(bool(paths), 'Plan vacio')
-              for item in paths:
-                  name=item['path']
-                  source=(package/'candidato'/name).read_bytes()
-                  need(sha(source)==item['candidate_sha256'],'Candidato modificado: '+name)
-                  target=previews.get(name,source)
-                  initial[name]=blobs.get('archivos/'+name)
-                  before=initial[name]
-                  need((sha(before) if before is not None else None)==item['sha256'],'Respaldo no coincide: '+name)
-                  targets[name]=target
-                  action='sin_cambios' if before==target else ('crear' if before is None else 'reemplazar')
-                  rows.append(dict(path=name, remote=item['remote'], action=action, before_sha256=item['sha256'], after_sha256=sha(target), reconciled=name in previews))
-              return rows, initial, targets
-
-          def simulate_transfer(rows, initial, targets, fail_after=None):
-              # Local in-memory transport model. No network calls, no remote writes.
-              current=dict(initial)
-              journal=[]
-              mutable=[r for r in rows if r['action']!='sin_cambios']
-              try:
-                  for i,r in enumerate(mutable,1):
-                      name=r['path']
-                      before=current[name]
-                      if (sha(before) if before is not None else None)!=r['before_sha256']:
-                          raise ValueError('Concurrent modification')
-                      journal.append(name)
-                      if fail_after==i:
-                          current[name]=b'partial write simulation'
-                          raise RuntimeError('Injected transfer failure')
-                      current[name]=targets[name]
-                      if sha(current[name])!=r['after_sha256']:
-                          raise ValueError('Verification failed')
-                  if current!=targets:
-                      raise ValueError('Final verification failed')
-                  return 'success'
-              except (ValueError,RuntimeError):
-                  for name in reversed(journal): current[name]=initial[name]
-                  if current!=initial: raise ValueError('Local rollback failed')
-                  return 'restored'
-
-          def exercise_isolated_ftps(rows, initial, targets):
-              # Actual TLS transport to a disposable server on this runner only.
-              # Never pass the InfinityFree connection or password to this function.
-              import logging, subprocess, tempfile, threading
-              from pyftpdlib.authorizers import DummyAuthorizer
-              from pyftpdlib.handlers import TLS_FTPHandler
-              from pyftpdlib.servers import FTPServer
-              logging.getLogger('pyftpdlib').setLevel(logging.CRITICAL)
-              mutable = [r for r in rows if r['action'] != 'sin_cambios']
-              if not mutable:
-                  raise ValueError('No hay cambios para ensayo FTPS')
-              with tempfile.TemporaryDirectory(prefix='rutahd-pub06-') as temp:
-                  root=Path(temp)/'sandbox'; root.mkdir()
-                  cert=Path(temp)/'cert.pem'; key=Path(temp)/'key.pem'
-                  subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',str(key),'-out',str(cert)],check=True,capture_output=True,timeout=30)
-                  for row in rows:
-                      path=root/row['remote'].lstrip('/')
-                      path.parent.mkdir(parents=True,exist_ok=True)
-                      data=initial[row['path']]
-                      if data is not None: path.write_bytes(data)
-                  auth=DummyAuthorizer(); password=secrets.token_hex(24)
-                  auth.add_user('pub06-local',password,str(root),perm='elrwd')
-                  class IsolatedHandler(TLS_FTPHandler):
-                      pass
-                  IsolatedHandler.authorizer=auth
-                  IsolatedHandler.certfile=str(cert); IsolatedHandler.keyfile=str(key)
-                  IsolatedHandler.tls_control_required=True; IsolatedHandler.tls_data_required=True
-                  server=FTPServer(('127.0.0.1',0),IsolatedHandler)
-                  port=server.socket.getsockname()[1]
-                  thread=threading.Thread(target=server.serve_forever,kwargs={'timeout':0.1,'handle_exit':False},daemon=True)
-                  thread.start()
-                  try:
-                      context=ssl.create_default_context(cafile=str(cert))
-                      def connect():
-                          ftp=ftplib.FTP_TLS(context=context,timeout=10)
-                          ftp.connect('127.0.0.1',port);ftp.login('pub06-local',password);ftp.prot_p()
-                          return ftp
-                      def local_only(ftp):
-                          if ftp.sock is None or ftp.sock.getpeername()!=('127.0.0.1',port) or not isinstance(ftp.sock,ssl.SSLSocket) or not ftp._prot_p:
-                              raise RuntimeError('Escritura permitida solo en servidor TLS aislado')
-                      def read(ftp,row):
-                          local_only(ftp)
-                          return ReadOnlyFTP(ftp).read(row['remote'],allow_absent=True)
-                      def write(ftp,row,data):
-                          local_only(ftp)
-                          if data is None:
-                              if read(ftp,row) is not None: ftp.delete(row['remote'])
-                          else: ftp.storbinary('STOR '+row['remote'],io.BytesIO(data))
-                      def verify(ftp,expected):
-                          for row in rows:
-                              if read(ftp,row)!=expected[row['path']]:
-                                  raise RuntimeError('Cotejo FTPS local fallido: '+row['path'])
-                      def reverse(ftp,journal):
-                          for row in reversed(journal): write(ftp,row,initial[row['path']])
-                          verify(ftp,initial)
-                      def attempt(fail_at=None):
-                          journal=[]; injected=False
-                          with connect() as ftp:
-                              verify(ftp,initial)
-                              try:
-                                  for i,row in enumerate(mutable,1):
-                                      name=row['path']; data=targets[name]
-                                      if read(ftp,row)!=initial[name] or sha(data)!=row['after_sha256']:
-                                          raise RuntimeError('Estado previo o objetivo incorrecto')
-                                      journal.append(row)
-                                      if fail_at==i:
-                                          write(ftp,row,data[:max(1,len(data)//2)]); injected=True
-                                          raise RuntimeError('Fallo parcial inyectado')
-                                      write(ftp,row,data)
-                                      if read(ftp,row)!=data: raise RuntimeError('Cotejo de escritura fallido')
-                                  verify(ftp,targets)
-                              except Exception:
-                                  # Reconnect for rollback rather than assume a healthy transfer session.
-                                  with connect() as rollback:
-                                      reverse(rollback,journal)
-                                  if not injected: raise
-                                  return 'restored'
-                          if fail_at is not None: raise RuntimeError('No se inyecto el fallo esperado')
-                          with connect() as rollback: reverse(rollback,journal)
-                          return 'success'
-                      if attempt()!='success': raise RuntimeError('Ensayo completo FTPS fallido')
-                      for i in range(1,len(mutable)+1):
-                          if attempt(i)!='restored': raise RuntimeError('Ensayo de rollback FTPS fallido')
-                      return len(mutable)
-                  finally:
-                      server.close_all();thread.join(timeout=5)
-
-          def encrypt_backup(items, blobs, blockers, public_key, metadata):
-              report = dict(**metadata, entries=items, blockers=blockers)
-              buffer = io.BytesIO()
-              with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as z:
-                  z.writestr('INVENTARIO.json', json.dumps(report, ensure_ascii=False, indent=2))
-                  for path, data in sorted(blobs.items()):
-                      z.writestr(path, data)
-              plain = buffer.getvalue()
-              with zipfile.ZipFile(io.BytesIO(plain)) as z:
-                  need(z.testzip() is None, 'Respaldo ZIP corrupto')
-                  for name, data in blobs.items():
-                      need(sha(z.read(name)) == sha(data), 'Respaldo interno no coincide')
-              need(isinstance(public_key, rsa.RSAPublicKey) and public_key.key_size >= 2048, 'Clave publica RSA invalida')
-              key, nonce = secrets.token_bytes(32), secrets.token_bytes(12)
-              ciphertext = AESGCM(key).encrypt(nonce, plain, None)
-              need(AESGCM(key).decrypt(nonce, ciphertext, None)==plain,'Autoverificacion cifrada fallida')
-              need(AESGCM(key).decrypt(nonce, ciphertext, None) == plain, 'Autoverificacion cifrada fallida')
-              wrapped = public_key.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
-              enc = lambda value: base64.b64encode(value).decode('ascii')
-              result = dict(format='rutahd-backup-pub04-v1', algorithm='RSA-OAEP-SHA256+AES-256-GCM',
-                            encrypted_key_b64=enc(wrapped), nonce_b64=enc(nonce), ciphertext_b64=enc(ciphertext),
-                            zip_sha256=sha(plain), public_key_sha256=sha(public_key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)))
-              return result
-
-          if __name__ == '__main__':
-              password = os.environ.get('FTP_PASSWORD', '')
-              need(bool(password), 'Secreto FTPS no configurado')
-              pub = serialization.load_pem_public_key(Path('fuente-clave/deployment/keys/rutahd-respaldo-public-20261128.pem').read_bytes())
-              need(isinstance(pub, rsa.RSAPublicKey) and pub.key_size == 4096, 'Clave de respaldo RSA4096 invalida')
-              key_fingerprint = sha(pub.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
-              need(key_fingerprint == '42a6f13d14c18b848a1648bfca08cf1d708abaea26037fd20624c0a9c8090a6b', 'Huella de clave publica no coincide')
-              print('PUB06B_R1_CLAVE_PUBLICA_OK SHA256=' + key_fingerprint)
-              try:
-                  with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=45) as ftp:
-                      ftp.connect('ftpupload.net', 21)
-                      ftp.login('if0_43460400', password)
-                      ftp.prot_p()
-                      ftp.set_pasv(True)
-                      reader=ReadOnlyFTP(ftp)
-                      items, blobs, blockers = preflight(reader, Path('paquete'))
-                      dependencies = audit_dependencies(reader)
-              except (OSError, ftplib.Error) as exc:
-                  raise SystemExit('Error FTPS; no se obtuvo preflight completo: ' + type(exc).__name__) from None
-              metadata = dict(version=os.environ['VERSION'], source_run=os.environ['SOURCE_RUN'], artifact_id=os.environ['ARTIFACT_ID'],
-                              source_zip_sha256=os.environ['EXPECTED_SHA'].lower(), preflight_run=os.environ['GITHUB_RUN_ID'], workflow_sha=os.environ['GITHUB_SHA'])
-              metadata['public_key_sha256'] = key_fingerprint
-              metadata['guard_hashes']={e['path']:e['sha256'] for e in items if e.get('protected')}
-              previews={}
-              reconciliations=reconcile_v109f(blobs,Path('paquete'),previews)
-              metadata['reconciliations']=reconciliations
-              metadata['raw_divergences']=list(blockers)
-              resolved={x['path'] for x in reconciliations if x['reconciled']}
-              blockers=[x for x in blockers if x not in resolved]
-              blockers += ['reconciliacion:'+x['path'] for x in reconciliations if not x['reconciled']]
-              metadata['dependencies']=dependencies
-              blockers += ['dependencia:'+d['path'] for d in dependencies if not d['match']]
-              if not dependencies: blockers.append('contrato_dependencias_no_definido_para_version')
-              plan=[]
-              targets={}
-              tests=0
-              isolated_tests=0
-              if not blockers:
-                  plan, initial, targets=prepare_plan(items, blobs, Path('paquete'), previews)
-                  need(simulate_transfer(plan, initial, targets)=='success','Simulacion de transferencia fallo')
-                  tests=sum(r['action']!='sin_cambios' for r in plan)
-                  for i in range(1,tests+1):
-                      need(simulate_transfer(plan, initial, targets, i)=='restored','Simulacion de restauracion fallo')
-                  print('PUB05_SIMULACION_OK archivos='+str(len(plan))+' fallos_inyectados='+str(tests))
-                  import time
-                  for trial in range(3):
-                      try:
-                          isolated_tests=exercise_isolated_ftps(plan,initial,targets)
-                          break
-                      except ssl.SSLError as exc:
-                          if trial==2 or exc.reason!='SHUTDOWN_WHILE_IN_INIT': raise
-                          print('TLS_LOCAL_REINTENTO: sandbox nuevo; ninguna escritura productiva',flush=True)
-                          time.sleep(2)
-                  print('PUB06A_FTPS_LOCAL_OK archivos='+str(len(plan))+' restauraciones='+str(isolated_tests))
-              if not blockers:
-                  need(len(plan)==17 and sum(r['action']=='crear' for r in plan)==11 and sum(r['action']=='reemplazar' for r in plan)==6,'Plan esperado de 11 altas y 6 reemplazos no conforme')
-              # An explicit successful verification of THIS package is required to write.
-              if os.environ['MODO']=='publicar':
-                  recovered=Path('respaldo-verificado')
-                  envelope=json.loads((recovered/'respaldo.cifrado.json').read_text())
-                  previous=json.loads((recovered/'resultado.json').read_text())
-                  proof=json.loads((Path('resultado-verificado')/'resultado-pub07.json').read_text())
-                  need(proof=={'estado':'LISTO_PARA_PUBLICACION_EXPLICITA','archivos_intentados':0,'errores':[],'run_id':os.environ['VERIFIED_RUN']},'Verificacion anterior no acredita modo solo lectura')
-                  need(os.environ['ARCHIVED']=='true','Copia externa no confirmada')
-                  need(envelope['format']=='rutahd-backup-pub04-v1' and envelope['algorithm']=='RSA-OAEP-SHA256+AES-256-GCM','Formato cifrado incorrecto')
-                  need(previous['isolated_ftps_rollback_cases']==17 and previous['local_rollback_cases']==17,'Ensayo previo incompleto')
-                  need(envelope['public_key_sha256']==key_fingerprint,'Clave recuperada distinta')
-                  need(sha((recovered/'respaldo.cifrado.json').read_bytes())==previous['encrypted_sha256'],'Artefacto previo inconsistente')
-                  need(previous['preflight_run']==os.environ['VERIFIED_RUN'] and previous['blockers']==[],'Evidencia previa incorrecta')
-                  for k in ('version','source_run','artifact_id','source_zip_sha256','guard_hashes','dependencies'):
-                      need(metadata[k]==previous[k],'Contrato previo cambio: '+k)
-                  need(plan==previous['plan'] and len(plan)==17,'Plan cambio desde respaldo verificado; detener y verificar nuevo respaldo')
-              metadata['plan']=plan
-              metadata['local_rollback_cases']=tests
-              metadata['isolated_ftps_rollback_cases']=isolated_tests
-              metadata['publication_enabled']=False
-              encrypted = encrypt_backup(items, blobs, blockers, pub, metadata)
-              out = Path('respaldo-pub04')
-              out.mkdir(exist_ok=False)
-              (out / 'respaldo.cifrado.json').write_text(json.dumps(encrypted, separators=(',', ':')), encoding='utf-8')
-              status = dict(**metadata, candidates=sum(not i.get('protected',False) for i in items),
-                            existing=sum(i['exists'] for i in items if not i.get('protected',False)),
-                            absent=sum(not i['exists'] for i in items), blockers=blockers,
-                            encrypted_sha256=sha((out / 'respaldo.cifrado.json').read_bytes()))
-              (out / 'resultado.json').write_text(json.dumps(status, indent=2), encoding='utf-8')
-              print('Respaldo cifrado generado. Divergencias:', len(blockers))
-              stage=Path(os.environ['RUNNER_TEMP'])/'pub07-private'
-              stage.mkdir(mode=0o700,exist_ok=False)
-              for name,data in blobs.items():
-                  p=stage/'originales'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
-              for name,data in (targets if not blockers else {}).items():
-                  p=stage/'objetivos'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
-              (stage/'entries.json').write_text(json.dumps(items))
-          PY
-          "$RUNNER_TEMP/pub06-venv/bin/python" "$RUNNER_TEMP/pub07-preflight.py"
-      - name: Conservar respaldo cifrado y resultado de preflight
+      - name: Conservar respaldo cifrado
         id: respaldo_nuevo
         uses: actions/upload-artifact@v4
         with:
-          name: rutahd-pub07-respaldo-${{ inputs.version }}-${{ github.run_id }}
+          name: rutahd-pub07-respaldo-${{ env.VERSION }}-${{ github.run_id }}
           path: respaldo-pub04/
           retention-days: 30
           if-no-files-found: error
-      - name: Evaluar preflight y exigir respaldo durable
+
+      - name: Evaluar preflight
         shell: bash
         run: |
           set -euo pipefail
+
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          r=json.loads(Path('respaldo-pub04/resultado.json').read_text())
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
-              f.write('\n## PUB07 — Preflight y respaldo previo\n')
-              for name in ('candidates','existing','absent','encrypted_sha256','public_key_sha256'):
+
+          r = json.loads(
+              Path('respaldo-pub04/resultado.json').read_text()
+          )
+
+          with open(
+              os.environ['GITHUB_STEP_SUMMARY'],
+              'a',
+              encoding='utf-8'
+          ) as f:
+              f.write('\n## V109G6D - Preflight\n')
+
+              for name in (
+                  'candidates',
+                  'existing',
+                  'absent',
+                  'encrypted_sha256',
+                  'public_key_sha256',
+                  'local_rollback_cases',
+                  'isolated_ftps_rollback_cases',
+              ):
                   f.write(f'- {name}: {r[name]}\n')
+
               f.write(f'- Divergencias: {len(r["blockers"])}\n')
+
               for item in r['blockers']:
                   f.write(f'  - {item}\n')
-              for item in r.get('diagnostics', []):
-                  f.write(f'- Diagnostico {item["path"]}: coincide historico={item["matches_historical"]}; merge preliminar={item.get("merge_preview", "no disponible")}\n')
-              f.write(f'- Divergencias originales: {len(r.get("raw_divergences", []))}\n')
+
               for item in r.get('reconciliations', []):
-                  f.write(f'- Reconciliacion {item["path"]}: {item["reconciled"]}; hash vista previa={item.get("preview_sha256", "no disponible")}\n')
-              f.write(f'- Archivos planificados: {len(r.get("plan", []))}\n')
-              f.write(f'- Restauraciones simuladas en memoria: {r.get("local_rollback_cases", 0)}\n')
-              f.write(f'- Restauraciones por FTPS local: {r.get("isolated_ftps_rollback_cases", 0)}\n')
-              f.write('- Preflight: solo lectura. Respaldo antes de cualquier escritura.\n')
-              f.write('- Mermas, perdidas, recuperaciones, reservas, conteos y traspasos mantienen sus bloqueos. No se ejecuta DDL. Aceptacion autenticada pendiente.\n')
-          if r['blockers']:
-              raise SystemExit('Preflight detenido por divergencias. Respaldo cifrado conservado.')
+                  f.write(
+                      f'- Reconciliacion {item["path"]}: '
+                      f'{item["reconciled"]}\n'
+                  )
+
+          assert r['blockers'] == [], 'Preflight bloqueado'
+          assert len(r['plan']) == 20
+          assert r['local_rollback_cases'] == 20
+          assert r['isolated_ftps_rollback_cases'] == 20
+
+          print('V109G6D_PREFLIGHT_OK')
           PY
-      - name: Descargar de nuevo respaldo recien almacenado y verificar bytes
+
+      - name: Verificar retorno del respaldo almacenado
         env:
           GH_TOKEN: ${{ github.token }}
           BACKUP_ID: ${{ steps.respaldo_nuevo.outputs.artifact-id }}
@@ -833,137 +348,74 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           [[ "$BACKUP_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           [[ "$BACKUP_DIGEST" =~ ^[a-f0-9]{64}$ ]]
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 --max-filesize 157286400 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$BACKUP_ID/zip" --output "$RUNNER_TEMP/respaldo-retorno.zip"
-          printf '%s  %s\n' "$BACKUP_DIGEST" "$RUNNER_TEMP/respaldo-retorno.zip" | sha256sum --check --strict
+
+          curl --fail --silent --show-error --location \
+            --proto '=https' \
+            --proto-redir '=https' \
+            --retry 3 \
+            --max-time 120 \
+            --max-filesize 157286400 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$BACKUP_ID/zip" \
+            --output "$RUNNER_TEMP/respaldo-retorno.zip"
+
+          printf '%s  %s\n' \
+            "$BACKUP_DIGEST" \
+            "$RUNNER_TEMP/respaldo-retorno.zip" \
+            | sha256sum --check --strict
+
           python3 - <<'PY'
-          import os,zipfile
+          import os, zipfile
           from pathlib import Path
-          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'respaldo-retorno.zip') as z:
+
+          with zipfile.ZipFile(
+              Path(os.environ['RUNNER_TEMP']) /
+              'respaldo-retorno.zip'
+          ) as z:
               assert z.testzip() is None
-              assert set(z.namelist())=={'resultado.json','respaldo.cifrado.json'} and len(z.namelist())==2
+              assert len(z.namelist()) == 2
+              assert set(z.namelist()) == {
+                  'resultado.json',
+                  'respaldo.cifrado.json'
+              }
+
               for name in z.namelist():
-                  assert z.read(name)==(Path('respaldo-pub04')/name).read_bytes(), 'Respaldo de retorno diferente'
+                  assert z.read(name) == (
+                      Path('respaldo-pub04') / name
+                  ).read_bytes()
+
           print('RESPALDO_DURABLE_BYTES_OK')
           PY
+
           rm -f "$RUNNER_TEMP/respaldo-retorno.zip"
-      - name: Comprobar HTTPS y ejecutar solo el modo autorizado
+
+      - name: Verificar HTTPS y ejecutar modo autorizado
         env:
           FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
+          set +x
           umask 077
-          cat > "$RUNNER_TEMP/pub07-transaction.py" <<'PY'
-          import ftplib, ssl, os, io, json, subprocess, signal, importlib.util
-          from pathlib import Path
-          spec=importlib.util.spec_from_file_location('preflight',Path(os.environ['RUNNER_TEMP'])/'pub07-preflight.py')
-          p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
 
-          def check(ok,msg):
-              if not ok: raise RuntimeError(msg)
+          "$RUNNER_TEMP/pub06-venv/bin/python" \
+            "$RUNNER_TEMP/pub07-transaction.py"
 
-          def digest(data): return None if data is None else p.sha(data)
-
-          def transact(rows, originals, targets, connect, read, write, verify, http, report):
-              attempted=[]
-              try:
-                  with connect() as ftp:
-                      verify(ftp,originals)
-                      for row in rows:
-                          name=row['path']
-                          if row['action']=='sin_cambios': continue
-                          check(read(ftp,row)==originals[name], 'Archivo cambio antes de STOR: '+name)
-                          attempted.append(row) # record before STOR: partial writes also roll back
-                          write(ftp,row,targets[name]);check(read(ftp,row)==targets[name], 'Cotejo STOR fallo: '+name)
-                          print('PUBLICADO_BYTES_OK '+name,flush=True)
-                      verify(ftp,targets)
-                  http('despues')
-                  report('PUBLICADO_TECNICAMENTE_PENDIENTE_ACEPTACION',len(attempted))
-              except BaseException:
-                  if not attempted:
-                      report('BLOQUEADO_SIN_ESCRITURAS',0);raise
-                  errors=[]
-                  for row in reversed(attempted):
-                      name=row['path']
-                      try:
-                          with connect() as ftp:
-                              current=read(ftp,row);old=originals[name];new=targets[name]
-                              # FTP STOR may have left an empty/truncated prefix. Do not overwrite unrelated changes.
-                              check(current==old or current==new or (current is not None and new.startswith(current)) or current is None, 'Cambio externo inesperado: '+name)
-                              if current!=old: write(ftp,row,old)
-                              check(read(ftp,row)==old,'Rollback bytes fallo: '+name)
-                              print('ROLLBACK_BYTES_OK '+name,flush=True)
-                      except BaseException: errors.append(name)
-                  try:
-                      with connect() as ftp: verify(ftp,originals)
-                  except BaseException: errors.append('cotejo_final_ftps')
-                  try: http('restaurado')
-                  except BaseException: errors.append('cotejo_final_https')
-                  report('ROLLBACK_INCOMPLETO_REQUIERE_INTERVENCION' if errors else 'ROLLBACK_VERIFICADO',len(attempted),errors)
-                  raise RuntimeError('Publicacion detenida; consultar estado de rollback') from None
-
-          def main():
-              stage=Path(os.environ['RUNNER_TEMP'])/'pub07-private'
-              status=Path('respaldo-pub04/resultado.json'); r=json.loads(status.read_text());rows=r['plan']
-              entries=json.loads((stage/'entries.json').read_text());guards=[e for e in entries if e.get('protected')]
-              check(not r['blockers'] and len(rows)==17 and len(guards)==2,'Preflight no conforme')
-              check(p.sha(Path('respaldo-pub04/respaldo.cifrado.json').read_bytes())==r['encrypted_sha256'],'Respaldo cambio')
-              originals={};targets={}
-              for row in rows:
-                  name=row['path'];area,relative=name.split('/',1)
-                  check(area in {'backend','frontend'} and '..' not in relative.split('/') and row['remote']==('/htdocs/api-v2/' if area=='backend' else '/htdocs/')+relative,'Ruta inesperada')
-                  source=stage/'originales'/'archivos'/name
-                  originals[name]=source.read_bytes() if source.is_file() else None
-                  targets[name]=(stage/'objetivos'/name).read_bytes()
-                  check(digest(originals[name])==row['before_sha256'] and digest(targets[name])==row['after_sha256'],'Bytes de plan no conformes')
-              guard_bytes={e['path']:(stage/'originales'/'protecciones'/e['path']).read_bytes() for e in guards}
-              check(all(digest(guard_bytes[e['path']])==e['sha256'] for e in guards),'Guardas no coinciden')
-              def connect():
-                  f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=45)
-                  try:
-                      f.connect('ftpupload.net',21);f.login('if0_43460400',os.environ['FTP_PASSWORD']);f.prot_p();f.set_pasv(True);return f
-                  except BaseException: f.close();raise
-              def read(f,row): return p.ReadOnlyFTP(f).read(row['remote'],allow_absent=True)
-              def write(f,row,data):
-                  check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109F6B','Escritura no autorizada')
-                  check(f.host=='ftpupload.net' and f.port==21 and isinstance(f.sock,ssl.SSLSocket) and f._prot_p,'FTPS no protegido')
-                  check(row in rows and row['action']!='sin_cambios','Ruta no autorizada')
-                  if data is None:
-                      if read(f,row) is not None: f.delete(row['remote'])
-                  else: f.storbinary('STOR '+row['remote'],io.BytesIO(data))
-              def verify(f,expected):
-                  for row in rows: check(read(f,row)==expected[row['path']], 'Cotejo de archivos fallo: '+row['path'])
-                  for e in guards: check(read(f,e)==guard_bytes[e['path']],'Proteccion cambio')
-                  check(p.audit_dependencies(p.ReadOnlyFTP(f))==r['dependencies'],'Dependencias cambiaron')
-              def http(phase):
-                  subprocess.run(['node',str(Path(os.environ['RUNNER_TEMP'])/'pub07-http.cjs'),phase,str(status)],check=True,timeout=300)
-              def report(state,n,errors=None):
-                  result={'estado':state,'archivos_intentados':n,'errores':errors or [],'run_id':os.environ['GITHUB_RUN_ID']}
-                  Path('resultado-pub07.json').write_text(json.dumps(result,indent=2));print('PUB07 '+json.dumps(result),flush=True)
-                  with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write('\n## PUB07 resultado\n- '+state+'\n- Archivos intentados: '+str(n)+'\n')
-              # Fail closed if ordinary HTTPS from runner is blocked. No production writes until this succeeds.
-              http('antes')
-              with connect() as ftp: verify(ftp,originals)
-              if os.environ['MODO']=='verificar': report('LISTO_PARA_PUBLICACION_EXPLICITA',0);return
-              check(os.environ['MODO']=='publicar' and os.environ['CONFIRMACION']=='PUBLICAR-V109F6B','Autorizacion invalida')
-              transact(rows,originals,targets,connect,read,write,verify,http,report)
-          if __name__=='__main__':
-              def interrupted(signum,frame): raise RuntimeError('Interrupcion solicitada')
-              signal.signal(signal.SIGTERM,interrupted)
-              main()
-          PY
-          "$RUNNER_TEMP/pub06-venv/bin/python" "$RUNNER_TEMP/pub07-transaction.py"
-      - name: Conservar resultado de publicacion sin datos privados
+      - name: Conservar resultado de publicacion
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rutahd-pub07-resultado-${{ github.run_id }}
           path: resultado-pub07.json
-          if-no-files-found: ignore
           retention-days: 30
-      - name: Retirar archivos temporales privados del runner
+          if-no-files-found: ignore
+
+      - name: Retirar archivos temporales privados
         if: always()
         shell: bash
-        run: rm -rf -- "$RUNNER_TEMP/pub07-private"
+        run: |
+          rm -rf -- "$RUNNER_TEMP/pub07-private"
+          rm -f -- "$RUNNER_TEMP/respaldo-retorno.zip"

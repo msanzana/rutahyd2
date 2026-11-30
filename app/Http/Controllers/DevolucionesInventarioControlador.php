@@ -42,6 +42,56 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
         if($enabled)DB::transaction(fn()=>app(ContextoCompras::class)->resolver($r,true),3);
         return response()->json(['habilitado'=>$enabled,'motivos'=>$codes,'mixto'=>false])->header('Cache-Control','private, no-store');
     }
+    private function motivoOrigen(Request $r): int {
+        $v=$r->validate(['motivo_codigo'=>'required|integer|in:'.implode(',',$this->codigos())]);
+        return (int)$v['motivo_codigo'];
+    }
+    public function origenes(Request $r){
+        $code=$this->motivoOrigen($r);
+        $v=$r->validate(['buscar'=>'nullable|string|max:120','page'=>'nullable|integer|min:1']);
+        return response()->json(DB::transaction(function()use($r,$code,$v){
+            $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;
+            $q=DB::table('kardex as k')->join('productos as p','p.id','=','k.producto_id')
+                ->join('bodegas as b','b.id','=','k.bodega_id')
+                ->where('k.sucursal_id',$sid)->where('p.activo',1)->where('b.activo',1)
+                ->whereExists(fn($x)=>$x->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','k.bodega_id')->where('bs.sucursal_id',$sid))
+                ->whereNull('k.movimiento_reversado_id')->where('k.cantidad_documento','>',0)
+                ->whereNotExists(fn($x)=>$x->selectRaw('1')->from('kardex as rev')->whereColumn('rev.movimiento_reversado_id','k.id'));
+            if(in_array($code,[601,606],true)){
+                $q->where('k.origen_tipo','AJUSTE_INVENTARIO')->where('k.operacion_codigo','DESPACHAR')->where('k.tipo_movimiento',config('reservas.tipo_kardex_despachar'));
+            }else{
+                $q->where('k.tipo_movimiento',1)->where(fn($x)=>$x->where(fn($y)=>$y->where('k.origen_tipo','RECEPCION')->whereIn('k.operacion_codigo',['ENTRADA_DIRECTA','LIBERAR_TRANSITO_DIRECTO']))
+                    ->orWhere(fn($y)=>$y->where('k.origen_tipo','CONSOLIDACION_RECEPCION')->where('k.operacion_codigo','CONSOLIDAR_TRANSITO')));
+            }
+            $term=trim($v['buscar']??'');
+            if($term!=='')$q->where(fn($x)=>$x->where('k.folio_documento','like','%'.$term.'%')->orWhere('p.sku','like','%'.$term.'%')->orWhere('p.nombre','like','%'.$term.'%')->orWhere('b.nombre','like','%'.$term.'%'));
+            return $q->select('k.id','k.producto_id','k.bodega_id','k.folio_documento as folio','p.sku','p.nombre as producto','b.nombre as bodega','k.cantidad_documento as cantidad_original')
+                ->orderByDesc('k.id')->paginate(25,['*'],'page',(int)($v['page']??1))->toArray()+['solo_candidatos'=>true];
+        },3))->header('Cache-Control','private, no-store');
+    }
+    public function origen(Request $r,int $kid){
+        $code=$this->motivoOrigen($r);
+        return response()->json(DB::transaction(function()use($r,$kid,$code){
+            $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;
+            $x=$this->referencia($kid,$sid,$code,null);
+            abort_unless(($x['historial']['historial_acreditado']??false)===true&&$this->decimal($x['saldo_solicitable'])->isPositive(),409,'Referencia sin saldo documental acreditado.');
+            $p=DB::table('productos')->where('id',$x['producto_id'])->where('activo',1)->first(['sku','nombre']);
+            $b=DB::table('bodegas')->where('id',$x['bodega_id'])->where('activo',1)->first(['nombre']);
+            abort_unless($p&&$b,409,'Producto o bodega no disponible.');
+            return ['id'=>$kid,'producto_id'=>$x['producto_id'],'bodega_id'=>$x['bodega_id'],'sku'=>$p->sku,'producto'=>$p->nombre,'bodega'=>$b->nombre,
+                'folio'=>$x['folio'],'cantidad_original'=>$x['cantidad_original'],'saldo_solicitable'=>$x['saldo_solicitable'],'solo_lectura'=>true];
+        },3))->header('Cache-Control','private, no-store');
+    }
+    private function referencia(int $kid,int $sid,int $code,?int $propia): array {
+        abort_unless(DB::transactionLevel()>0&&in_array($code,$this->codigos(),true),409,'Motivo no habilitado.');
+        $entrada=in_array($code,[601,606],true);
+        $x=$entrada?(new ReferenciaDevolucionDespacho())->verificar($kid,$sid,$code,$propia)
+            :(new ReferenciaDevolucionCompra())->verificar($kid,$sid,$code,$propia);
+        if($entrada){
+            $x['tipo_documento_id']=$x['referencia_tipo_documento_id'];$x['folio']=$x['referencia_folio'];
+        }
+        return $x;
+    }
     protected function codigos(): array {
         $codes=self::motivosHabilitados();
         abort_unless($codes!==[],409,'Devoluciones todavía no habilitadas.');
@@ -59,11 +109,7 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
         $code=(int)$v['motivo_codigo'];
         abort_unless(DB::transactionLevel()>0&&in_array($code,$this->codigos(),true),409,'Motivo no habilitado.');
         $entrada=in_array($code,[601,606],true);
-        $x=$entrada?(new ReferenciaDevolucionDespacho())->verificar((int)$v['kardex_id'],$sid,$code,$propia)
-            :(new ReferenciaDevolucionCompra())->verificar((int)$v['kardex_id'],$sid,$code,$propia);
-        if($entrada){
-            $x['tipo_documento_id']=$x['referencia_tipo_documento_id'];$x['folio']=$x['referencia_folio'];
-        }
+        $x=$this->referencia((int)$v['kardex_id'],$sid,$code,$propia);
         $pid=$x['producto_id'];$bid=$x['bodega_id'];
         abort_unless($pid===(int)$v['producto_id']&&$bid===(int)$v['bodega_id']&&($x['historial']['historial_acreditado']??false)===true,409,'Origen o historial no acreditado.');
         $m=DB::table('inventario_motivos as m')->join('inventario_grupos_motivos as g','g.id','=','m.grupo_id')

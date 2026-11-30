@@ -65,7 +65,7 @@ final class ReferenciaDevolucionCompra
         $cfg=config('devoluciones.origenes_verificados',[])[$motivo]??null;
         abort_unless(DB::transactionLevel()>0&&$kid>0&&$sid>0&&config('devoluciones.referencias_verificadas')===true
             &&config('devoluciones.integracion_comercial_verificada')===true&&config('devoluciones.aislamiento_verificado')===true
-            &&in_array($motivo,[602,605],true)&&is_array($cfg)&&($cfg['origen']??null)==='COMPRA_DISPONIBLE',409,'Contrato de devolución a proveedor no acreditado.');
+            &&$motivo===602&&is_array($cfg)&&($cfg['origen']??null)==='COMPRA_DISPONIBLE',409,'Contrato de devolución a proveedor no acreditado.');
         $hint=DB::table('kardex')->where('id',$kid)->where('sucursal_id',$sid)->first();abort_unless($hint,404,'Origen no disponible.');
         $pid=(int)$hint->producto_id;$bid=(int)$hint->bodega_id;
         abort_unless(DB::table('productos')->where('id',$pid)->where('activo',1)->lockForUpdate()->first(),409,'Producto no disponible.');

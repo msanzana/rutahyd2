@@ -28,9 +28,7 @@ final class VerificadorDetalleDevolucion
             &&config('devoluciones.aislamiento_verificado')===true
             &&config('devoluciones.clase_operacion')==='AJUSTE',409,'Verificación histórica no habilitada.');
         abort_unless(in_array($origen,['COMPRA_DISPONIBLE','DESPACHO_RESERVA_712'],true),409,'Origen no soportado.');
-        $doc=config('devoluciones.tipo_documento_interno');
-        abort_unless(is_int($doc)&&$doc>0&&DB::table('tipo_documentos')->where('id',$doc)->where('activo',1)
-            ->where('familia','INTERNO')->where('codigo_sii',0)->exists(),409,'Documento interno no acreditado.');
+        $doc=DocumentoInternoDevolucion::verificar();
         $k0=DB::table('kardex')->where('id',$kid)->lockForUpdate()->first();
         $o=DB::table('inventario_operaciones as o')->leftJoin('estados as e','e.id','=','o.estado_id')
             ->where('o.id',$oid)->select('o.*','e.codigo as estado_codigo')->lockForUpdate()->first();
@@ -43,7 +41,7 @@ final class VerificadorDetalleDevolucion
         $code=(int)$o->motivo_codigo_snapshot;$entrada=$origen==='DESPACHO_RESERVA_712';
         $policy=match($code){601,606=>'HISTORICO',602,603=>'ESPECIFICA',605=>'VIGENTE',default=>null};
         $contract=config('devoluciones.contratos',[])[$code]??null;
-        abort_unless(in_array($code,$entrada?[601,603,606]:[602,603,605],true)&&is_array($contract)
+        abort_unless(in_array($code,$entrada?[601,603,606]:[602,603],true)&&is_array($contract)
             &&is_string($contract['regla']??null)&&trim($contract['regla'])!==''
             &&$o->regla_snapshot===$contract['regla']&&$o->politica_cpp_snapshot===$policy,409,'Motivo histórico incompatible.');
         if($code!==603)abort_unless((int)$o->referencia_kardex_id===$kid

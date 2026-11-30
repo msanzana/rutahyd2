@@ -142,6 +142,24 @@ check(val($d->capacidades(req()))['motivos']===[601,602,605,606],'Contratos inde
 $closed=app('router')->getRoutes()->getRoutes();
 $routes=array_values(array_filter($closed,fn($r)=>str_contains($r->uri(),'inventario/devoluciones')));
 check(count($routes)===1&&str_ends_with($routes[0]->uri(),'/capacidades')&&in_array('permiso.rutahd:inventario.operaciones.ver',$routes[0]->gatherMiddleware(),true),'Solo capacidades en configuracion cerrada al arrancar');
+// Re-register the route file only in this isolated process after enabling synthetic contracts.
+app('router')->setRoutes(new \Illuminate\Routing\RouteCollection());
+\Illuminate\Support\Facades\Route::prefix('api')->group(base_path('routes/api.php'));
+$actual=[];
+foreach(app('router')->getRoutes()->getRoutes() as $route){
+ if(!str_contains($route->uri(),'inventario/devoluciones'))continue;
+ $actual[$route->uri().'|'.$route->methods()[0]]=$route->gatherMiddleware();
+}
+$expected=[
+ 'capacidades|GET'=>'ver','origenes|GET'=>'gestionar','origenes/{kid}|GET'=>'gestionar',
+ '|GET'=>'ver','{id}|GET'=>'ver','{id}/respaldos/{adjunto}|GET'=>'ver','revision|POST'=>'gestionar',
+ '|POST'=>'gestionar','{id}/aprobar|POST'=>'aprobar','{id}/anular|POST'=>'anular','{id}/confirmar|POST'=>'confirmar'
+];
+check(count($actual)===count($expected),'Cantidad de rutas habilitadas');
+foreach($expected as $suffix=>$permission){
+ $key='api/v1/inventario/devoluciones'.($suffix[0]==='|'?'':'/').$suffix;
+ check(isset($actual[$key])&&in_array('token.rutahd',$actual[$key],true)&&in_array('permiso.rutahd:inventario.operaciones.'.$permission,$actual[$key],true),'Proteccion ruta '.$key);
+}
 $list=val($d->origenes(req(['motivo_codigo'=>602,'buscar'=>'000045'])));
 check($list['solo_candidatos']===true&&$list['total']===1&&(int)$list['data'][0]['id']===10,'Candidato de compra');
 $x=val($d->origen(req(['motivo_codigo'=>602]),10));

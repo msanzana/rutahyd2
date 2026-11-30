@@ -20,7 +20,7 @@ final class TiposDocumentosControlador extends Controller
     private const SEMILLAS=['FACTURA_ELECTRONICA','FACTURA_EXENTA',
         'BOLETA_ELECTRONICA','BOLETA_EXENTA','FACTURA_COMPRA_ELECTRONICA',
         'GUIA_DESPACHO_ELECTRONICA','NOTA_DEBITO_ELECTRONICA',
-        'NOTA_CREDITO_ELECTRONICA','ORDEN_COMPRA','CONSOLIDACION_RECEPCION'];
+        'NOTA_CREDITO_ELECTRONICA','ORDEN_COMPRA','CONSOLIDACION_RECEPCION','DEVOLUCION_INVENTARIO'];
 
     private function json(mixed $data,int $code=200)
     {
@@ -133,6 +133,11 @@ final class TiposDocumentosControlador extends Controller
                     ]);
             }
         }
+        if($original->codigo==='DEVOLUCION_INVENTARIO'){
+            foreach(['disponible_pos','dias_vencimiento','activo'] as $field){
+                if((string)$original->$field!==(string)$data[$field])throw ValidationException::withMessages([$field=>['Documento interno de devolución protegido.']]);
+            }
+        }
         $data['actualizado_en']=now();
         DB::table('tipo_documentos')->where('id',$id)->update($data);
         return $this->json(['id'=>$id,'mensaje'=>'Documento actualizado',
@@ -145,6 +150,7 @@ final class TiposDocumentosControlador extends Controller
         abort_unless($doc,404,'Documento no encontrado');
         $v=$request->validate(['activo'=>['required','integer','in:0,1']]);
         $wanted=(int)$v['activo'];
+        if($doc->codigo==='DEVOLUCION_INVENTARIO'&&$wanted===0)throw ValidationException::withMessages(['activo'=>['Documento interno de devolución protegido.']]);
         if((int)$doc->activo===$wanted)return $this->json(['id'=>$id,'activo'=>$wanted]);
         // Nunca permitir desactivar un documento actualmente utilizado.
         if($wanted===0){

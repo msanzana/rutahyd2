@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Validacion focalizada V109G6A
+name: Ruta H&D - Validacion focalizada V109G6C
 on:
   workflow_dispatch:
 permissions:
@@ -9,10 +9,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BACKEND_CANDIDATO: 'd44fd503e9a6d27add347972743057fb7786e0a0'
-  BACKEND_BASE: '710ce4fa83bc29e91cd282ded47aa92561a7a5c2'
-  FRONTEND_CANDIDATO: '9c1b0a33c5754eb0ceeae9752a301b4edd4fda88'
-  FRONTEND_BASE: '283f84230bce9f8d74b684d830cc35cef2b6942b'
+  BACKEND_CANDIDATO: '51c6986ca0f3fed62f7f6dbdfc40754528506efd'
+  BACKEND_BASE: 'd44fd503e9a6d27add347972743057fb7786e0a0'
   APP_ENV: testing
   APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
   CACHE_STORE: array
@@ -22,7 +20,7 @@ env:
 
 jobs:
   revision:
-    name: V109G6A - Delta y seguridad
+    name: V109G6C - Delta y seguridad
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -38,7 +36,7 @@ jobs:
         with:
           php-version: '8.4'
 
-      - name: Verificar delta exacto del backend
+      - name: Verificar delta exacto
         shell: bash
         run: |
           set -euo pipefail
@@ -52,8 +50,12 @@ jobs:
 
           printf '%s\n' \
             'app/Http/Controllers/DevolucionesInventarioControlador.php' \
-            'routes/api.php' \
-            'tests/devoluciones_integracion_v109g6a.php' \
+            'app/Http/Controllers/TiposDocumentosControlador.php' \
+            'app/Services/DocumentoInternoDevolucion.php' \
+            'app/Services/LectorSaldoDevolucionReferencia.php' \
+            'app/Services/ReferenciaDevolucionCompra.php' \
+            'app/Services/VerificadorDetalleDevolucion.php' \
+            'tests/devoluciones_contrato_v109g6c.php' \
             | sort > "$RUNNER_TEMP/esperados.txt"
 
           git diff --name-only \
@@ -68,23 +70,16 @@ jobs:
             php -l "$p"
           done < resultados/delta.txt
 
-          git diff "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- routes/api.php > resultados/rutas.diff
+          echo V109G6C_DELTA_OK
 
-          test "$(git diff --numstat "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- routes/api.php | cut -f1)" = 14
-
-          test "$(git diff --numstat "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- routes/api.php | cut -f2)" = 0
-
-          echo V109G6A_DELTA_BACKEND_OK
-
-      - name: Verificar restricciones de seguridad
+      - name: Verificar restricciones productivas
         shell: bash
         run: |
           set -euo pipefail
 
           git diff --exit-code \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- config database .github \
+            -- config routes database .github \
             app/Http/Controllers/AjustesGeneralesControlador.php
 
           php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
@@ -97,17 +92,17 @@ jobs:
 
           php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
 
-          echo V109G6A_GUARDAS_OK
+          echo V109G6C_GUARDAS_OK
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g6a-revision
+          name: rutahd-v109g6c-revision
           path: resultados/
           retention-days: 30
           if-no-files-found: error
 
   sqlite:
-    name: V109G6A - Integracion SQLite
+    name: V109G6C - Contrato SQLite
     needs: [revision]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -128,7 +123,7 @@ jobs:
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
 
-      - name: Ejecutar nueva prueba de integracion
+      - name: Ejecutar nueva prueba de contrato
         shell: bash
         run: |
           set -euo pipefail
@@ -144,23 +139,23 @@ jobs:
 
           mkdir -p resultados
 
-          php tests/devoluciones_integracion_v109g6a.php \
-            | tee resultados/integracion.log
+          php tests/devoluciones_contrato_v109g6c.php \
+            | tee resultados/contrato.log
 
           grep -Fx \
-            V109G6A_ORIGENES_OK \
-            resultados/integracion.log
+            V109G6C_CONTRATO_OK \
+            resultados/contrato.log
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g6a-sqlite
+          name: rutahd-v109g6c-sqlite
           path: resultados/
           retention-days: 30
           if-no-files-found: warn
 
   mariadb:
-    name: V109G6A - Integracion MariaDB
+    name: V109G6C - Contrato MariaDB
     needs: [revision]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -171,7 +166,7 @@ jobs:
         env:
           MARIADB_ROOT_PASSWORD: temporal_ci_solamente
           MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109g6a_ci
+          MARIADB_DATABASE: rutahyd_v109g6c_ci
         ports: ['3306:3306']
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
@@ -185,7 +180,7 @@ jobs:
       DB_PORT: '3306'
       DB_USERNAME: root
       DB_PASSWORD: temporal_ci_solamente
-      DB_DATABASE: rutahyd_v109g6a_ci
+      DB_DATABASE: rutahyd_v109g6c_ci
 
     steps:
       - uses: actions/checkout@v4
@@ -199,7 +194,7 @@ jobs:
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
 
-      - name: Verificar aislamiento de base de datos
+      - name: Verificar aislamiento
         shell: bash
         run: |
           set -euo pipefail
@@ -209,9 +204,9 @@ jobs:
           test "$DB_CONNECTION" = mysql
           test "$DB_HOST" = 127.0.0.1
           test "$DB_PORT" = 3306
-          test "$DB_DATABASE" = rutahyd_v109g6a_ci
+          test "$DB_DATABASE" = rutahyd_v109g6c_ci
 
-      - name: Ejecutar nueva prueba de integracion
+      - name: Ejecutar nueva prueba de contrato
         shell: bash
         run: |
           set -euo pipefail
@@ -223,118 +218,24 @@ jobs:
 
           mkdir -p resultados
 
-          php tests/devoluciones_integracion_v109g6a.php \
-            | tee resultados/integracion.log
+          php tests/devoluciones_contrato_v109g6c.php \
+            | tee resultados/contrato.log
 
           grep -Fx \
-            V109G6A_ORIGENES_OK \
-            resultados/integracion.log
+            V109G6C_CONTRATO_OK \
+            resultados/contrato.log
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g6a-mariadb
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: warn
-
-  frontend:
-    name: V109G6A - Menu y navegacion
-    needs: [revision]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: msanzana/rutahyd2front
-          ref: ${{ env.FRONTEND_CANDIDATO }}
-          path: frontend
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Verificar delta exacto del frontend
-        working-directory: frontend
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test "$(git rev-parse HEAD)" = "$FRONTEND_CANDIDATO"
-
-          git merge-base --is-ancestor \
-            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO"
-
-          mkdir -p ../resultados
-
-          printf '%s\n' \
-            'assets/js/app-produccion.js' \
-            'index.html' \
-            'tests/devoluciones_menu_v109g6a.mjs' \
-            | sort > "$RUNNER_TEMP/esperados.txt"
-
-          git diff --name-only \
-            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO" \
-            | sort > ../resultados/delta.txt
-
-          diff -u \
-            "$RUNNER_TEMP/esperados.txt" \
-            ../resultados/delta.txt
-
-          node --check assets/js/app-produccion.js
-          node --check tests/devoluciones_menu_v109g6a.mjs
-
-          git diff --exit-code \
-            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO" \
-            -- assets/js/accesos.js \
-            assets/js/catalogos-api.js \
-            assets/js/inventario-v104.js \
-            assets/js/modulos-oficiales.js \
-            .github
-
-          echo V109G6A_DELTA_FRONTEND_OK
-
-      - name: Preparar DOM aislado
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p /tmp/v109g6a-js
-
-          npm install \
-            --prefix /tmp/v109g6a-js \
-            --no-audit \
-            --no-fund \
-            --ignore-scripts \
-            jsdom@26.1.0
-
-      - name: Ejecutar nueva prueba de menu
-        working-directory: frontend
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          node tests/devoluciones_menu_v109g6a.mjs \
-            | tee ../resultados/menu.log
-
-          grep -Fx \
-            V109G6A_MENU_OK \
-            ../resultados/menu.log
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rutahd-v109g6a-frontend
+          name: rutahd-v109g6c-mariadb
           path: resultados/
           retention-days: 30
           if-no-files-found: warn
 
   cierre:
-    name: V109G6A - Cierre de validacion
-    needs: [revision, sqlite, mariadb, frontend]
+    name: V109G6C - Cierre de validacion
+    needs: [revision, sqlite, mariadb]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
@@ -347,27 +248,27 @@ jobs:
           mkdir -p resultados
 
           printf '%s\n' \
-            'V109G6A_VALIDACION_OK' \
-            'Contratos de integracion candidatos verificados.' \
+            'V109G6C_VALIDACION_OK' \
+            'Contrato documental de devoluciones comprobado.' \
+            'Documento interno DEVOLUCION_INVENTARIO.' \
+            'Codigo SII NULL y documento no electronico.' \
+            'Proteccion de identidad y estado del documento.' \
+            'Indicador 7 persistido y revalidado.' \
+            'Motivo 602 con contrato especifico residual.' \
+            'Motivo 605 restringido por origen incorrecto.' \
             'SQLite y MariaDB aislados correctos.' \
-            'Registro condicional de once rutas comprobado.' \
-            'Permisos declarados en rutas verificados.' \
-            'Origenes de devoluciones y aislamiento por sucursal.' \
-            'Contrato de menu y navegacion comprobado en DOM.' \
-            'G5 acreditado: 46328328850.' \
-            'Sin repetir suites anteriores.' \
-            'Configuracion productiva cerrada.' \
-            'Auditoria productiva pendiente en G6B.' \
+            'G6A acreditado: 46330658586.' \
+            'Sin repetir suites historicas.' \
+            'Escrituras productivas cerradas.' \
             'Sin DDL ni publicacion.' \
             "Backend candidato: $BACKEND_CANDIDATO" \
-            "Frontend candidato: $FRONTEND_CANDIDATO" \
             > resultados/ESTADO.txt
 
           cat resultados/ESTADO.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g6a-cierre
+          name: rutahd-v109g6c-cierre
           path: resultados/
           retention-days: 30
           if-no-files-found: error

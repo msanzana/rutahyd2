@@ -1,34 +1,71 @@
 
-name: Ruta H&D - Validacion focalizada V109G6C
+name: Ruta H&D - Empaquetado V109G6D
 on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: rutahd-validacion-v109g3a
   cancel-in-progress: false
 
 env:
+  BACKEND_BASE: 'f0f621a82d953b4a718bb09245cfa9c769c7d92f'
   BACKEND_CANDIDATO: '51c6986ca0f3fed62f7f6dbdfc40754528506efd'
-  BACKEND_BASE: 'd44fd503e9a6d27add347972743057fb7786e0a0'
-  APP_ENV: testing
-  APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
-  CACHE_STORE: array
-  SESSION_DRIVER: array
-  QUEUE_CONNECTION: sync
-  MAIL_MAILER: log
+  FRONTEND_BASE: '951f5d33546bf76914a5061ebe5333e524cfb19f'
+  FRONTEND_CANDIDATO: '9c1b0a33c5754eb0ceeae9752a301b4edd4fda88'
 
 jobs:
-  revision:
-    name: V109G6C - Delta y seguridad
+  empaquetado:
+    name: V109G6D - Paquete de revision cerrado
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
+      - name: Acreditar validaciones anteriores
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46337298319" \
+            > g6c.json
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46330658586" \
+            > g6a.json
+
+          python3 - <<'PY'
+          import json
+          checks = [
+              ('g6c.json', 46337298319,
+               '20b8ad3678684f1da5cbc0a7031049254f937da3'),
+              ('g6a.json', 46330658586,
+               'a783ad4377cb624798f20e15ee0c4c3563142542'),
+          ]
+          for path, rid, sha in checks:
+              r = json.load(open(path))
+              assert r['id'] == rid
+              assert r['head_sha'] == sha
+              assert r['head_branch'] == 'main'
+              assert r['status'] == 'completed'
+              assert r['conclusion'] == 'success'
+          print('V109G6D_VALIDACIONES_ACREDITADAS')
+          PY
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.BACKEND_CANDIDATO }}
+          path: backend
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: msanzana/rutahyd2front
+          ref: ${{ env.FRONTEND_CANDIDATO }}
+          path: frontend
           fetch-depth: 0
           persist-credentials: false
 
@@ -36,239 +73,267 @@ jobs:
         with:
           php-version: '8.4'
 
-      - name: Verificar delta exacto
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verificar referencias exactas
         shell: bash
         run: |
           set -euo pipefail
 
-          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          test "$(git -C backend rev-parse HEAD)" = "$BACKEND_CANDIDATO"
+          test "$(git -C frontend rev-parse HEAD)" = "$FRONTEND_CANDIDATO"
 
-          git merge-base --is-ancestor \
+          git -C backend merge-base --is-ancestor \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO"
 
-          mkdir -p resultados
+          git -C frontend merge-base --is-ancestor \
+            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO"
 
-          printf '%s\n' \
-            'app/Http/Controllers/DevolucionesInventarioControlador.php' \
-            'app/Http/Controllers/TiposDocumentosControlador.php' \
-            'app/Services/DocumentoInternoDevolucion.php' \
-            'app/Services/LectorSaldoDevolucionReferencia.php' \
-            'app/Services/ReferenciaDevolucionCompra.php' \
-            'app/Services/VerificadorDetalleDevolucion.php' \
-            'tests/devoluciones_contrato_v109g6c.php' \
-            | sort > "$RUNNER_TEMP/esperados.txt"
+          echo V109G6D_REFERENCIAS_OK
 
-          git diff --name-only \
-            "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            | sort > resultados/delta.txt
-
-          diff -u \
-            "$RUNNER_TEMP/esperados.txt" \
-            resultados/delta.txt
-
-          while IFS= read -r p; do
-            php -l "$p"
-          done < resultados/delta.txt
-
-          echo V109G6C_DELTA_OK
-
-      - name: Verificar restricciones productivas
+      - name: Construir paquete con alcance exacto
         shell: bash
         run: |
           set -euo pipefail
 
-          git diff --exit-code \
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import subprocess
+          from pathlib import Path
+
+          backend = {
+              'app/Http/Controllers/AjustesGeneralesControlador.php',
+              'app/Http/Controllers/DevolucionesInventarioControlador.php',
+              'app/Http/Controllers/TiposDocumentosControlador.php',
+              'app/Services/DocumentoInternoDevolucion.php',
+              'app/Services/GrafoReferenciasDevolucion.php',
+              'app/Services/LectorEvidenciaDevolucion.php',
+              'app/Services/LectorSaldoDevolucionReferencia.php',
+              'app/Services/PlanDevolucionInventario.php',
+              'app/Services/PlanDevolucionMixta.php',
+              'app/Services/ReferenciaDevolucionCompra.php',
+              'app/Services/ReferenciaDevolucionDespacho.php',
+              'app/Services/SaldoDevolucionMixta.php',
+              'app/Services/SaldoDevolucionReferencia.php',
+              'app/Services/VerificadorDetalleDevolucion.php',
+              'config/devoluciones.php',
+              'routes/api.php',
+          }
+
+          frontend = {
+              'assets/js/app-produccion.js',
+              'assets/js/catalogos-api.js',
+              'assets/js/inventario-v104.js',
+              'index.html',
+          }
+
+          referencias_backend = {
+              'app/Http/Controllers/AjustesGeneralesControlador.php',
+              'app/Http/Controllers/TiposDocumentosControlador.php',
+              'routes/api.php',
+          }
+
+          root = Path('paquete')
+          root.mkdir(exist_ok=False)
+
+          def git(repo, *args):
+              return subprocess.check_output(
+                  ['git', '-C', repo, *args]
+              )
+
+          def write(name, content):
+              path = root / name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(content)
+
+          for repo, expected, references in [
+              ('backend', backend, referencias_backend),
+              ('frontend', frontend, frontend),
+          ]:
+              base = os.environ[repo.upper() + '_BASE']
+              candidate = os.environ[repo.upper() + '_CANDIDATO']
+
+              raw = git(repo, 'diff', '--name-status',
+                        base, candidate).decode()
+
+              actual = {}
+
+              for line in raw.splitlines():
+                  status, path = line.split('\t', 1)
+                  assert status in {'A', 'M'}, line
+                  if path.startswith('tests/'):
+                      assert status == 'A', line
+                      continue
+                  actual[path] = status
+
+              assert set(actual) == expected, actual
+              assert {
+                  p for p, s in actual.items() if s == 'M'
+              } == references
+
+              for path in sorted(expected):
+                  content = git(repo, 'show', candidate + ':' + path)
+                  assert content
+                  write('candidato/' + repo + '/' + path, content)
+
+                  if path in references:
+                      original = git(repo, 'show', base + ':' + path)
+                      assert original and original != content
+                      write('referencia/' + repo + '/' + path, original)
+
+          assert len(backend) == 16
+          assert len(frontend) == 4
+
+          candidates = list((root / 'candidato').rglob('*'))
+          references = list((root / 'referencia').rglob('*'))
+
+          assert sum(p.is_file() for p in candidates) == 20
+          assert sum(p.is_file() for p in references) == 7
+
+          manifest = []
+
+          for path in sorted(root.rglob('*')):
+              if path.is_file():
+                  digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                  manifest.append(
+                      digest + '  ' + path.relative_to(root).as_posix()
+                  )
+
+          assert len(manifest) == 27
+
+          (root / 'SHA256SUMS').write_text(
+              '\n'.join(manifest) + '\n', encoding='ascii'
+          )
+
+          (root / 'ESTADO.txt').write_text(
+              'V109G6D: PAQUETE DE REVISION CERRADO\n'
+              'Backend: 16 archivos.\n'
+              'Frontend: 4 archivos.\n'
+              'Referencias GitHub: 7 archivos.\n'
+              'Validacion G6A: 46330658586.\n'
+              'Validacion G6C: 46337298319.\n'
+              'Requiere reconciliar rutas e index productivos F6B.\n'
+              'Todas las escrituras de devoluciones cerradas.\n'
+              'Sin DDL, secretos, FTPS ni publicacion.\n',
+              encoding='utf-8'
+          )
+
+          print('V109G6D_ALCANCE_OK')
+          PY
+
+      - name: Verificar integridad y sintaxis
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          (
+            cd paquete
+            sha256sum --check --strict SHA256SUMS
+          )
+
+          find paquete/candidato/backend \
+            -type f -name '*.php' -print0 \
+            | xargs -0 -r -n 1 php -l
+
+          find paquete/candidato/frontend \
+            -type f -name '*.js' -print0 \
+            | xargs -0 -r -n 1 node --check
+
+          echo V109G6D_INTEGRIDAD_OK
+
+      - name: Comprobar guardas sin ejecutar codigo candidato
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          p = Path('paquete/candidato/backend/config/devoluciones.php')
+          source = p.read_text(encoding='utf-8')
+
+          expected = {
+              'mixto_verificado': 'false',
+              'mixto_referencias_verificadas': 'false',
+              'historial_verificado': 'false',
+              'clase_operacion': 'null',
+              'tipo_documento_interno': 'null',
+              'origenes_verificados': '[]',
+              'contratos': '[]',
+              'referencias_verificadas': 'false',
+              'escrituras': 'false',
+              'integracion_comercial_verificada': 'false',
+              'aislamiento_verificado': 'false',
+          }
+
+          normalized = re.sub(r'\s+', '', source)
+          normalized = re.sub(r'//[^\n]*', '', source)
+          match = re.search(r'return\s*\[(.*?)\]\s*;', normalized, re.S)
+          assert match
+
+          entries = re.findall(
+              r"'([a-z_]+)'\s*=>\s*(false|null|\[\])",
+              match.group(1)
+          )
+
+          assert len(entries) == 11
+          assert dict(entries) == expected
+
+          canonical = ','.join(
+              "'" + key + "'=>" + value
+              for key, value in entries
+          )
+
+          assert re.sub(r'\s+', '', match.group(1)) == canonical
+
+          print('V109G6D_GUARDAS_OK')
+          PY
+
+      - name: Confirmar configuraciones ajenas intactas
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git -C backend diff --exit-code \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- config routes database .github \
-            app/Http/Controllers/AjustesGeneralesControlador.php
+            -- config/perdidas.php \
+            config/reservas.php \
+            config/conteos.php \
+            config/traspasos.php \
+            database .github
 
-          php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
+          echo V109G6D_CONTINUIDAD_OK
 
-          php -r '$c=require "config/perdidas.php"; if(count($c)!==14)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
-
-          php -r '$c=require "config/reservas.php"; if(count($c)!==20)exit(1); foreach($c as $v)if($v!==false&&$v!==null)exit(1);'
-
-          php -r '$c=require "config/conteos.php"; if($c["escrituras"]!==false||$c["estado_confirmado"]!==null||$c["estado_anulado"]!==null||$c["alcance_selectivo_verificado"]!==false||$c["conteo_ciego_verificado"]!==false)exit(1);'
-
-          php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
-
-          echo V109G6C_GUARDAS_OK
-
-      - uses: actions/upload-artifact@v4
+      - name: Publicar artefacto de revision en GitHub
+        id: package
+        uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g6c-revision
-          path: resultados/
+          name: rutahd-v109g6d-paquete-revision
+          path: paquete/
           retention-days: 30
           if-no-files-found: error
 
-  sqlite:
-    name: V109G6C - Contrato SQLite
-    needs: [revision]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-
-    env:
-      DB_CONNECTION: sqlite
-      DB_DATABASE: ':memory:'
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BACKEND_CANDIDATO }}
-          persist-credentials: false
-
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer:v2
-          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
-
-      - name: Ejecutar nueva prueba de contrato
+      - name: Registrar cierre de empaquetado
         shell: bash
-        run: |
-          set -euo pipefail
-
-          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-          test ! -f .env
-          test "$DB_CONNECTION:$DB_DATABASE" = 'sqlite::memory:'
-
-          composer install \
-            --no-interaction \
-            --prefer-dist \
-            --no-progress
-
-          mkdir -p resultados
-
-          php tests/devoluciones_contrato_v109g6c.php \
-            | tee resultados/contrato.log
-
-          grep -Fx \
-            V109G6C_CONTRATO_OK \
-            resultados/contrato.log
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rutahd-v109g6c-sqlite
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: warn
-
-  mariadb:
-    name: V109G6C - Contrato MariaDB
-    needs: [revision]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-
-    services:
-      mariadb:
-        image: mariadb:11.4
         env:
-          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
-          MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109g6c_ci
-        ports: ['3306:3306']
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-
-    env:
-      DB_CONNECTION: mysql
-      DB_HOST: 127.0.0.1
-      DB_PORT: '3306'
-      DB_USERNAME: root
-      DB_PASSWORD: temporal_ci_solamente
-      DB_DATABASE: rutahyd_v109g6c_ci
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BACKEND_CANDIDATO }}
-          persist-credentials: false
-
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer:v2
-          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
-
-      - name: Verificar aislamiento
-        shell: bash
+          ARTIFACT_ID: ${{ steps.package.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.package.outputs.artifact-digest }}
         run: |
           set -euo pipefail
 
-          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-          test ! -f .env
-          test "$DB_CONNECTION" = mysql
-          test "$DB_HOST" = 127.0.0.1
-          test "$DB_PORT" = 3306
-          test "$DB_DATABASE" = rutahyd_v109g6c_ci
+          {
+            echo '## V109G6D - Empaquetado correcto'
+            echo "- Artefacto: $ARTIFACT_ID"
+            echo "- SHA256: $ARTIFACT_DIGEST"
+            echo '- Backend: 16 archivos'
+            echo '- Frontend: 4 archivos'
+            echo '- Referencias: 7 archivos'
+            echo '- Escrituras cerradas'
+            echo '- Sin publicacion productiva'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Ejecutar nueva prueba de contrato
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          composer install \
-            --no-interaction \
-            --prefer-dist \
-            --no-progress
-
-          mkdir -p resultados
-
-          php tests/devoluciones_contrato_v109g6c.php \
-            | tee resultados/contrato.log
-
-          grep -Fx \
-            V109G6C_CONTRATO_OK \
-            resultados/contrato.log
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rutahd-v109g6c-mariadb
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: warn
-
-  cierre:
-    name: V109G6C - Cierre de validacion
-    needs: [revision, sqlite, mariadb]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-
-    steps:
-      - name: Registrar resultado
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p resultados
-
-          printf '%s\n' \
-            'V109G6C_VALIDACION_OK' \
-            'Contrato documental de devoluciones comprobado.' \
-            'Documento interno DEVOLUCION_INVENTARIO.' \
-            'Codigo SII NULL y documento no electronico.' \
-            'Proteccion de identidad y estado del documento.' \
-            'Indicador 7 persistido y revalidado.' \
-            'Motivo 602 con contrato especifico residual.' \
-            'Motivo 605 restringido por origen incorrecto.' \
-            'SQLite y MariaDB aislados correctos.' \
-            'G6A acreditado: 46330658586.' \
-            'Sin repetir suites historicas.' \
-            'Escrituras productivas cerradas.' \
-            'Sin DDL ni publicacion.' \
-            "Backend candidato: $BACKEND_CANDIDATO" \
-            > resultados/ESTADO.txt
-
-          cat resultados/ESTADO.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rutahd-v109g6c-cierre
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: error
+          echo V109G6D_PAQUETE_OK

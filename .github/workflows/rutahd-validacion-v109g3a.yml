@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Validacion focalizada V109G4B
+name: Ruta H&D - Validacion focalizada V109G5
 on:
   workflow_dispatch:
 permissions:
@@ -7,19 +7,116 @@ permissions:
 concurrency:
   group: rutahd-validacion-v109g3a
   cancel-in-progress: false
+
 env:
+  FRONTEND_CANDIDATO: '283f84230bce9f8d74b684d830cc35cef2b6942b'
+  FRONTEND_BASE: '951f5d33546bf76914a5061ebe5333e524cfb19f'
   BACKEND_CANDIDATO: '710ce4fa83bc29e91cd282ded47aa92561a7a5c2'
-  BACKEND_BASE: '73a6012990260b5a73c8d2461f5376ffa0dedf9a'
-  APP_ENV: testing
-  APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
-  CACHE_STORE: array
-  SESSION_DRIVER: array
-  QUEUE_CONNECTION: sync
-  MAIL_MAILER: log
 
 jobs:
-  revision:
-    name: V109G4B - Delta y seguridad
+  frontend:
+    name: V109G5 - Interfaz de devoluciones
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: msanzana/rutahyd2front
+          ref: ${{ env.FRONTEND_CANDIDATO }}
+          path: frontend
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verificar delta exacto del frontend
+        shell: bash
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD)" = "$FRONTEND_CANDIDATO"
+
+          git merge-base --is-ancestor \
+            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO"
+
+          mkdir -p ../resultados
+
+          printf '%s\n' \
+            'assets/js/catalogos-api.js' \
+            'assets/js/inventario-v104.js' \
+            'tests/devoluciones_front_v109g5.mjs' \
+            | sort > "$RUNNER_TEMP/esperados.txt"
+
+          git diff --name-only \
+            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO" \
+            | sort > ../resultados/delta.txt
+
+          diff -u \
+            "$RUNNER_TEMP/esperados.txt" \
+            ../resultados/delta.txt
+
+          test "$(git diff --name-status "$FRONTEND_BASE" "$FRONTEND_CANDIDATO" -- assets/js/catalogos-api.js | cut -f1)" = M
+
+          test "$(git diff --name-status "$FRONTEND_BASE" "$FRONTEND_CANDIDATO" -- assets/js/inventario-v104.js | cut -f1)" = M
+
+          test "$(git diff --name-status "$FRONTEND_BASE" "$FRONTEND_CANDIDATO" -- tests/devoluciones_front_v109g5.mjs | cut -f1)" = A
+
+          node --check assets/js/catalogos-api.js
+          node --check assets/js/inventario-v104.js
+          node --check tests/devoluciones_front_v109g5.mjs
+
+          git diff --exit-code \
+            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO" \
+            -- index.html \
+            assets/js/app-produccion.js \
+            assets/js/accesos.js \
+            assets/js/modulos-oficiales.js \
+            .github
+
+          echo V109G5_DELTA_OK
+
+      - name: Preparar entorno DOM aislado
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p /tmp/v109g5-js
+
+          npm install \
+            --prefix /tmp/v109g5-js \
+            --no-audit \
+            --no-fund \
+            --ignore-scripts \
+            jsdom@26.1.0
+
+      - name: Ejecutar exclusivamente nueva prueba frontend
+        shell: bash
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+
+          node tests/devoluciones_front_v109g5.mjs \
+            | tee ../resultados/frontend.log
+
+          grep -Fx \
+            V109G5_FRONT_OK \
+            ../resultados/frontend.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109g5-frontend
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn
+
+  seguridad:
+    name: V109G5 - Restricciones del backend
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -28,62 +125,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.BACKEND_CANDIDATO }}
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
 
-      - name: Verificar delta exacto
+      - name: Verificar guardas cerradas
         shell: bash
         run: |
           set -euo pipefail
 
           test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-
-          git merge-base --is-ancestor \
-            "$BACKEND_BASE" "$BACKEND_CANDIDATO"
-
-          mkdir -p resultados
-
-          printf '%s\n' \
-            'app/Http/Controllers/DevolucionesInventarioControlador.php' \
-            'tests/devoluciones_persistencia_v109g4b.php' \
-            | sort > "$RUNNER_TEMP/esperados.txt"
-
-          git diff --name-only \
-            "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            | sort > resultados/delta.txt
-
-          diff -u \
-            "$RUNNER_TEMP/esperados.txt" \
-            resultados/delta.txt
-
-          CONTROLLER='app/Http/Controllers/DevolucionesInventarioControlador.php'
-          TEST_SCRIPT='tests/devoluciones_persistencia_v109g4b.php'
-
-          test "$(git diff --name-status "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$CONTROLLER" | cut -f1)" = M
-
-          test "$(git diff --name-status "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$TEST_SCRIPT" | cut -f1)" = A
-
-          php -l "$CONTROLLER"
-          php -l "$TEST_SCRIPT"
-
-          git diff "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- "$CONTROLLER" > resultados/controlador.diff
-
-          echo V109G4B_DELTA_OK
-
-      - name: Verificar restricciones de seguridad
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          git diff --exit-code \
-            "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- config routes database .github \
-            app/Http/Controllers/AjustesGeneralesControlador.php
 
           php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
 
@@ -95,150 +148,11 @@ jobs:
 
           php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
 
-          echo V109G4B_GUARDAS_OK
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rutahd-v109g4b-revision
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: error
-
-  sqlite:
-    name: V109G4B - Persistencia SQLite
-    needs: [revision]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-
-    env:
-      DB_CONNECTION: sqlite
-      DB_DATABASE: ':memory:'
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BACKEND_CANDIDATO }}
-          persist-credentials: false
-
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer:v2
-          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
-
-      - name: Ejecutar prueba focalizada de nuevos motivos
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-          test ! -f .env
-          test "$DB_CONNECTION:$DB_DATABASE" = 'sqlite::memory:'
-
-          composer install \
-            --no-interaction \
-            --prefer-dist \
-            --no-progress
-
-          mkdir -p resultados
-
-          php tests/devoluciones_persistencia_v109g4b.php \
-            | tee resultados/persistencia.log
-
-          grep -Fx \
-            V109G4B_PERSISTENCIA_OK \
-            resultados/persistencia.log
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rutahd-v109g4b-sqlite
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: warn
-
-  mariadb:
-    name: V109G4B - Persistencia MariaDB
-    needs: [revision]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-
-    services:
-      mariadb:
-        image: mariadb:11.4
-        env:
-          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
-          MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109g4b_ci
-        ports: ['3306:3306']
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-
-    env:
-      DB_CONNECTION: mysql
-      DB_HOST: 127.0.0.1
-      DB_PORT: '3306'
-      DB_USERNAME: root
-      DB_PASSWORD: temporal_ci_solamente
-      DB_DATABASE: rutahyd_v109g4b_ci
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BACKEND_CANDIDATO }}
-          persist-credentials: false
-
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer:v2
-          extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
-
-      - name: Comprobar aislamiento de base de datos
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-          test ! -f .env
-          test "$DB_CONNECTION" = mysql
-          test "$DB_HOST" = 127.0.0.1
-          test "$DB_PORT" = 3306
-          test "$DB_DATABASE" = rutahyd_v109g4b_ci
-
-      - name: Ejecutar prueba focalizada de nuevos motivos
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          composer install \
-            --no-interaction \
-            --prefer-dist \
-            --no-progress
-
-          mkdir -p resultados
-
-          php tests/devoluciones_persistencia_v109g4b.php \
-            | tee resultados/persistencia.log
-
-          grep -Fx \
-            V109G4B_PERSISTENCIA_OK \
-            resultados/persistencia.log
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rutahd-v109g4b-mariadb
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: warn
+          echo V109G5_GUARDAS_OK
 
   cierre:
-    name: V109G4B - Cierre de validacion
-    needs: [revision, sqlite, mariadb]
+    name: V109G5 - Cierre de validacion
+    needs: [frontend, seguridad]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
@@ -251,19 +165,17 @@ jobs:
           mkdir -p resultados
 
           printf '%s\n' \
-            'V109G4B_VALIDACION_OK' \
-            'Persistencia candidata de motivos 601, 602, 605 y 606.' \
-            'SQLite y MariaDB aislados correctos.' \
-            'CPP historico ponderado y especifico residual.' \
-            'Conciliacion cruzada de motivos comprobada.' \
-            'Rollback de CPP, stock y Kardex comprobado.' \
-            'Documentos originales conservados.' \
-            'G4A acreditado: 46318668433.' \
-            'No se repiten suites anteriores.' \
-            'Controlador general sin modificaciones adicionales.' \
-            'Contratos productivos y permisos pendientes.' \
-            'Motivos 603, 604, 607, 608 y 609 restringidos.' \
-            'Sin DDL productivo ni publicacion.' \
+            'V109G5_VALIDACION_OK' \
+            'Interfaz candidata validada en DOM simulado.' \
+            'Cliente API y formulario de devoluciones.' \
+            'Seleccion de origen y controles de permisos.' \
+            'Motivos 601, 602, 605 y 606.' \
+            'G4B acreditado: 46326434145.' \
+            'Sin repetir pruebas anteriores.' \
+            'Menu y navegacion productivos intactos.' \
+            'Integracion real de rutas y API pendiente en G6.' \
+            'Sin DDL ni publicacion.' \
+            "Frontend candidato: $FRONTEND_CANDIDATO" \
             "Backend candidato: $BACKEND_CANDIDATO" \
             > resultados/ESTADO.txt
 
@@ -271,7 +183,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g4b-cierre
+          name: rutahd-v109g5-cierre
           path: resultados/
           retention-days: 30
           if-no-files-found: error

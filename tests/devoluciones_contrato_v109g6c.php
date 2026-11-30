@@ -145,6 +145,11 @@ check((int)$k->tipo_documento_id===11&&BigDecimal::of((string)$k->cpp_actual)->i
 check((array)DB::table('kardex')->where('id',10)->first()===(array)$original,'Origen intacto');
 $x=val($d->origen(req(['motivo_codigo'=>602]),10));
 check($x['saldo_solicitable']==='2.00000000','Historial real nuevo contrato');
+config(['devoluciones.mixto_referencias_verificadas'=>true]);
+$did=(int)DB::table('inventario_operaciones_detalle')->where('operacion_id',$id)->value('id');
+$evidence=DB::transaction(fn()=>(new \App\Services\VerificadorDetalleDevolucion())->verificar(1,$id,$did,10,'COMPRA_DISPONIBLE'));
+check($evidence['detalle_fisico_verificado']===true&&$evidence['grupo_comercial_acreditado']===false,'Lector de evidencia acepta documento nuevo sin autorizar flujo mixto');
+config(['devoluciones.mixto_referencias_verificadas'=>false]);
 config(['devoluciones.escrituras'=>false]);
 check(val($d->capacidades(req()))['habilitado']===false,'Cierre final');
 echo "V109G6C_CONTRATO_OK\n";

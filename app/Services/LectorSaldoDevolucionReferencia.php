@@ -25,11 +25,11 @@ final class LectorSaldoDevolucionReferencia
         $original=DB::table('kardex')->where('id',$kid)->lockForUpdate()->first();
         abort_unless($original&&(int)$original->sucursal_id===$sid&&(int)$original->producto_id===$pid&&(int)$original->bodega_id===$bid
             &&$this->positivo($original->cantidad_documento)->isEqualTo($cantidad)&&$this->positivo($original->costo_unitario_neto)->isEqualTo($cost),409,'Origen cambió.');
-        $codes=$origen==='COMPRA_DISPONIBLE'?[602,605]:[601,606];
+        $codes=$origen==='COMPRA_DISPONIBLE'?[602]:[601,606];
         $cfg=config('devoluciones.contratos',[]);$origins=config('devoluciones.origenes_verificados',[]);
         $clase=config('devoluciones.clase_operacion');$docInterno=config('devoluciones.tipo_documento_interno');
         abort_unless($clase==='AJUSTE'&&is_int($docInterno)&&$docInterno>0,409,'Contrato de persistencia de devoluciones no acreditado.');
-        abort_unless(DB::table('tipo_documentos')->where('id',$docInterno)->where('activo',1)->where('familia','INTERNO')->where('codigo_sii',0)->exists(),409,'Documento interno no acreditado.');
+        $docInterno=DocumentoInternoDevolucion::verificar();
         // Incluir referencias parciales o huérfanas; no ocultar corrupción por JOIN.
         $detailIds=DB::table('inventario_operaciones_detalle')->where('kardex_referencia_id',$kid)->lockForUpdate()->pluck('operacion_id')->all();
         $headers=DB::table('inventario_operaciones as o')->leftJoin('estados as e','e.id','=','o.estado_id')
@@ -45,6 +45,7 @@ final class LectorSaldoDevolucionReferencia
             abort_unless(in_array($code,$codes,true)&&is_array($contract)&&is_string($contract['regla']??null)
                 &&($origins[$code]['origen']??null)===$origen&&$o->clase===$clase&&(int)$o->sucursal_id===$sid
                 &&$o->regla_snapshot===$contract['regla']&&$o->politica_cpp_snapshot===$policy
+                &&array_key_exists('indicador',$contract)&&($o->indicador_traslado_sii===null?null:(int)$o->indicador_traslado_sii)===$contract['indicador']
                 &&(int)$o->referencia_kardex_id===$kid&&(int)$o->referencia_tipo_documento_id===$doc
                 &&(string)$o->referencia_folio===$folio&&(int)$o->creado_por>0&&$o->token_creacion!==null,409,'Cabecera de devolución incompatible.');
             $lines=DB::table('inventario_operaciones_detalle')->where('operacion_id',$o->id)->lockForUpdate()->get();

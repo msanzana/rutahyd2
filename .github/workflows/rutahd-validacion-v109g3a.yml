@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Validacion focalizada V109G4A
+name: Ruta H&D - Validacion focalizada V109G4B
 on:
   workflow_dispatch:
 permissions:
@@ -8,8 +8,8 @@ concurrency:
   group: rutahd-validacion-v109g3a
   cancel-in-progress: false
 env:
-  BACKEND_CANDIDATO: '73a6012990260b5a73c8d2461f5376ffa0dedf9a'
-  BACKEND_BASE: '9987d0748c24e59e849482bc8eaf9e49ff2d17d6'
+  BACKEND_CANDIDATO: '710ce4fa83bc29e91cd282ded47aa92561a7a5c2'
+  BACKEND_BASE: '73a6012990260b5a73c8d2461f5376ffa0dedf9a'
   APP_ENV: testing
   APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
   CACHE_STORE: array
@@ -19,7 +19,7 @@ env:
 
 jobs:
   revision:
-    name: V109G4A - Delta y seguridad
+    name: V109G4B - Delta y seguridad
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -48,9 +48,8 @@ jobs:
           mkdir -p resultados
 
           printf '%s\n' \
-            'app/Http/Controllers/AjustesGeneralesControlador.php' \
             'app/Http/Controllers/DevolucionesInventarioControlador.php' \
-            'tests/devoluciones_persistencia_v109g4a.php' \
+            'tests/devoluciones_persistencia_v109g4b.php' \
             | sort > "$RUNNER_TEMP/esperados.txt"
 
           git diff --name-only \
@@ -61,46 +60,20 @@ jobs:
             "$RUNNER_TEMP/esperados.txt" \
             resultados/delta.txt
 
-          while IFS= read -r p; do
-            php -l "$p"
-          done < resultados/delta.txt
+          CONTROLLER='app/Http/Controllers/DevolucionesInventarioControlador.php'
+          TEST_SCRIPT='tests/devoluciones_persistencia_v109g4b.php'
 
-          BASE_CONTROLLER='app/Http/Controllers/AjustesGeneralesControlador.php'
+          test "$(git diff --name-status "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$CONTROLLER" | cut -f1)" = M
 
-          test "$(git diff --numstat "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$BASE_CONTROLLER" | cut -f1)" = "2"
+          test "$(git diff --name-status "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$TEST_SCRIPT" | cut -f1)" = A
 
-          test "$(git diff --numstat "$BACKEND_BASE" "$BACKEND_CANDIDATO" -- "$BASE_CONTROLLER" | cut -f2)" = "1"
+          php -l "$CONTROLLER"
+          php -l "$TEST_SCRIPT"
 
           git diff "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- "$BASE_CONTROLLER" \
-            > resultados/controlador-base.diff
+            -- "$CONTROLLER" > resultados/controlador.diff
 
-          python3 - <<'PY'
-          import os
-          import subprocess
-          from pathlib import Path
-
-          path = 'app/Http/Controllers/AjustesGeneralesControlador.php'
-          old = subprocess.check_output(
-              ['git', 'show', os.environ['BACKEND_BASE'] + ':' + path]
-          ).decode()
-
-          expected = old.replace(
-              '    protected function evaluacionAviso(array $plan): string',
-              '    protected function documentoKardex(object $o): ?int {return null;}\n'
-              '    protected function evaluacionAviso(array $plan): string',
-              1
-          ).replace(
-              "'tipo_documento_id'=>null,'folio_documento'=>$o->numero_interno",
-              "'tipo_documento_id'=>$this->documentoKardex($o),'folio_documento'=>$o->numero_interno",
-              1
-          )
-
-          assert Path(path).read_text() == expected
-          print('V109G4A_CONTROLADOR_BASE_OK')
-          PY
-
-          echo V109G4A_DELTA_OK
+          echo V109G4B_DELTA_OK
 
       - name: Verificar restricciones de seguridad
         shell: bash
@@ -109,7 +82,8 @@ jobs:
 
           git diff --exit-code \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- config routes database .github
+            -- config routes database .github \
+            app/Http/Controllers/AjustesGeneralesControlador.php
 
           php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
 
@@ -121,17 +95,17 @@ jobs:
 
           php -r '$c=require "config/traspasos.php"; if($c["escrituras"]!==false||$c["pares_recinto_verificados"]!==[])exit(1);'
 
-          echo V109G4A_GUARDAS_OK
+          echo V109G4B_GUARDAS_OK
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g4a-revision
+          name: rutahd-v109g4b-revision
           path: resultados/
           retention-days: 30
           if-no-files-found: error
 
   sqlite:
-    name: V109G4A - Persistencia SQLite
+    name: V109G4B - Persistencia SQLite
     needs: [revision]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -152,7 +126,7 @@ jobs:
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
 
-      - name: Ejecutar prueba nueva de persistencia
+      - name: Ejecutar prueba focalizada de nuevos motivos
         shell: bash
         run: |
           set -euo pipefail
@@ -168,23 +142,23 @@ jobs:
 
           mkdir -p resultados
 
-          php tests/devoluciones_persistencia_v109g4a.php \
+          php tests/devoluciones_persistencia_v109g4b.php \
             | tee resultados/persistencia.log
 
           grep -Fx \
-            V109G4A_PERSISTENCIA_OK \
+            V109G4B_PERSISTENCIA_OK \
             resultados/persistencia.log
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g4a-sqlite
+          name: rutahd-v109g4b-sqlite
           path: resultados/
           retention-days: 30
           if-no-files-found: warn
 
   mariadb:
-    name: V109G4A - Persistencia MariaDB
+    name: V109G4B - Persistencia MariaDB
     needs: [revision]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -195,7 +169,7 @@ jobs:
         env:
           MARIADB_ROOT_PASSWORD: temporal_ci_solamente
           MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109g4a_ci
+          MARIADB_DATABASE: rutahyd_v109g4b_ci
         ports: ['3306:3306']
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
@@ -209,7 +183,7 @@ jobs:
       DB_PORT: '3306'
       DB_USERNAME: root
       DB_PASSWORD: temporal_ci_solamente
-      DB_DATABASE: rutahyd_v109g4a_ci
+      DB_DATABASE: rutahyd_v109g4b_ci
 
     steps:
       - uses: actions/checkout@v4
@@ -223,7 +197,7 @@ jobs:
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_sqlite, pdo_mysql, iconv
 
-      - name: Verificar aislamiento de base de datos
+      - name: Comprobar aislamiento de base de datos
         shell: bash
         run: |
           set -euo pipefail
@@ -233,9 +207,9 @@ jobs:
           test "$DB_CONNECTION" = mysql
           test "$DB_HOST" = 127.0.0.1
           test "$DB_PORT" = 3306
-          test "$DB_DATABASE" = rutahyd_v109g4a_ci
+          test "$DB_DATABASE" = rutahyd_v109g4b_ci
 
-      - name: Ejecutar prueba nueva de persistencia
+      - name: Ejecutar prueba focalizada de nuevos motivos
         shell: bash
         run: |
           set -euo pipefail
@@ -247,23 +221,23 @@ jobs:
 
           mkdir -p resultados
 
-          php tests/devoluciones_persistencia_v109g4a.php \
+          php tests/devoluciones_persistencia_v109g4b.php \
             | tee resultados/persistencia.log
 
           grep -Fx \
-            V109G4A_PERSISTENCIA_OK \
+            V109G4B_PERSISTENCIA_OK \
             resultados/persistencia.log
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g4a-mariadb
+          name: rutahd-v109g4b-mariadb
           path: resultados/
           retention-days: 30
           if-no-files-found: warn
 
   cierre:
-    name: V109G4A - Cierre de validacion
+    name: V109G4B - Cierre de validacion
     needs: [revision, sqlite, mariadb]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -277,17 +251,18 @@ jobs:
           mkdir -p resultados
 
           printf '%s\n' \
-            'V109G4A_VALIDACION_OK' \
-            'Persistencia candidata de devoluciones simples 605.' \
+            'V109G4B_VALIDACION_OK' \
+            'Persistencia candidata de motivos 601, 602, 605 y 606.' \
             'SQLite y MariaDB aislados correctos.' \
-            'Alta, aprobacion, confirmacion y anulacion.' \
-            'Stock, Kardex, idempotencia y rollback comprobados.' \
-            'CPP vigente conservado.' \
-            'Controlador base conserva comportamiento documental previo.' \
-            'G3B2B2 acreditado: 46317569597.' \
+            'CPP historico ponderado y especifico residual.' \
+            'Conciliacion cruzada de motivos comprobada.' \
+            'Rollback de CPP, stock y Kardex comprobado.' \
+            'Documentos originales conservados.' \
+            'G4A acreditado: 46318668433.' \
             'No se repiten suites anteriores.' \
+            'Controlador general sin modificaciones adicionales.' \
             'Contratos productivos y permisos pendientes.' \
-            'Motivos restantes y mixtos restringidos.' \
+            'Motivos 603, 604, 607, 608 y 609 restringidos.' \
             'Sin DDL productivo ni publicacion.' \
             "Backend candidato: $BACKEND_CANDIDATO" \
             > resultados/ESTADO.txt
@@ -296,7 +271,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g4a-cierre
+          name: rutahd-v109g4b-cierre
           path: resultados/
           retention-days: 30
           if-no-files-found: error

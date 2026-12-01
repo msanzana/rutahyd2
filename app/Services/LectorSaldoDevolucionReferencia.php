@@ -17,10 +17,12 @@ final class LectorSaldoDevolucionReferencia
     private function positivo(mixed $v): BigDecimal {
         $x=$this->dec($v);abort_unless($x->isPositive(),409,'Cantidad o costo no positivo.');return $x;
     }
-    public function leer(int $sid,int $pid,int $bid,int $kid,string $cantidad,string $costo,int $doc,string $folio,string $origen,?int $propia=null,?int $liberacion=null): array {
+    public function leer(int $sid,int $pid,int $bid,int $kid,string $cantidad,string $costo,int $doc,string $folio,string $origen,?int $propia=null,?int $liberacion=null,?string $cupoDocumental=null): array {
         abort_unless(DB::transactionLevel()>0&&config('devoluciones.historial_verificado')===true&&min($sid,$pid,$bid,$kid,$doc)>0
             &&trim($folio)!==''&&in_array($origen,['COMPRA_DISPONIBLE','DESPACHO_RESERVA_712'],true),409,'Historial de devolución no habilitado.');
         $cost=$this->positivo($costo);$this->positivo($cantidad);
+        $cap=$cupoDocumental===null?$this->positivo($cantidad):$this->positivo($cupoDocumental);
+        abort_unless($cap->isLessThanOrEqualTo($this->positivo($cantidad))&&($cupoDocumental===null||$origen==='COMPRA_DISPONIBLE'),409,'Cupo documental incompatible.');
         abort_unless(DB::table('productos')->where('id',$pid)->lockForUpdate()->first(),409,'Producto inexistente.');
         $original=DB::table('kardex')->where('id',$kid)->lockForUpdate()->first();
         abort_unless($original&&(int)$original->sucursal_id===$sid&&(int)$original->producto_id===$pid&&(int)$original->bodega_id===$bid
@@ -99,7 +101,7 @@ final class LectorSaldoDevolucionReferencia
         }
         abort_unless($propia===null||$own!==null,409,'Solicitud propia no encontrada.');
         usort($rows,fn($a,$b)=>($a['kardex_id']??PHP_INT_MAX)<=>($b['kardex_id']??PHP_INT_MAX));
-        $result=(new SaldoDevolucionReferencia())->conciliar($sid,$pid,$kid,$cantidad,$rows,$codes);
+        $result=(new SaldoDevolucionReferencia())->conciliar($sid,$pid,$kid,(string)$cap,$rows,$codes);
         return $result+['cantidad_propia'=>$own===null?'0.00000000':(string)$own,
             'disponible_para_propia'=>(string)$this->dec($result['disponible_para_solicitar'])->plus($own??BigDecimal::zero()),'historial_acreditado'=>true];
     }

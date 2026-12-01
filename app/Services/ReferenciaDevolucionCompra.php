@@ -6,8 +6,8 @@ use Brick\Math\BigDecimal;
 use Illuminate\Support\Facades\DB;
 
 /** V109G2B2A: acredita origen de compra disponible, no autoriza devolución ni DTE.
- * Consolidaciones con varias líneas de compra se mantienen bloqueadas hasta
- * contar con asignación documental individual de la cantidad y costo.
+ * Las consolidaciones multi-origen usan su tránsito individual acreditado,
+ * sin duplicar la liberación ni el cupo documental.
  */
 final class ReferenciaDevolucionCompra
 {
@@ -61,6 +61,83 @@ final class ReferenciaDevolucionCompra
             &&$this->qty($t->fisico_actual)->minus($this->qty($t->fisico_anterior))->isEqualTo($q),409,'Tránsito de compra no acreditado.');
         abort_if(DB::table('kardex')->where('movimiento_reversado_id',$t->id)->exists(),409,'Tránsito de compra revertido.');
     }
+
+    /** En una consolidación multi-origen el cupo es la línea original de tránsito,
+     * no el Kardex agregado. Primero acredita la totalidad del ingreso disponible.
+     * No crea movimientos artificiales ni modifica el documento histórico. */
+    private function verificarConsolidadoMultiple(object $origin,int $sid,int $pid,int $bid,?int $propia): array {
+        $kid=(int)$origin->id;
+        abort_unless($origin->origen_tipo==='RECEPCION'&&$origin->operacion_codigo==='ENTRADA_TRANSITO'
+            &&(int)$origin->tipo_movimiento===3&&$origin->movimiento_reversado_id===null
+            &&is_string($origin->token_idempotencia)&&trim($origin->token_idempotencia)!=='',409,'Origen documental de tránsito incompatible.');
+        $d0=DB::table('recepcion_detalle')->where('id',$origin->origen_detalle_id)->lockForUpdate()->first();
+        abort_unless($d0&&(int)$d0->producto_id===$pid,409,'Línea de compra inexistente.');
+        $r0=DB::table('recepciones')->where('id',$d0->recepcion_id)->lockForUpdate()->first();
+        abort_unless($r0&&(int)$r0->recepcion_consolidada_id>0,409,'La recepción todavía no está consolidada.');
+        $con=DB::table('recepciones_consolidadas')->where('id',$r0->recepcion_consolidada_id)->where('sucursal_id',$sid)->lockForUpdate()->first();
+        abort_unless($con&&(int)$con->bodega_id===$bid&&$this->estado($con,'CONSOLIDADA')
+            &&$con->token_confirmacion!==null&&(int)$con->consolidado_por>0,409,'Consolidación no confirmada.');
+        $details=DB::table('recepciones_consolidadas_detalle')->where('recepcion_consolidada_id',$con->id)
+            ->where('producto_id',$pid)->where('detalle_orden_compra_id',$d0->detalle_orden_compra_id)->lockForUpdate()->get();
+        abort_unless($details->count()===1,409,'Detalle consolidado ambiguo.');
+        $cd=$details->first();
+        $group=DB::table('recepcion_detalle as d')->join('recepciones as r','r.id','=','d.recepcion_id')
+            ->where('r.recepcion_consolidada_id',$con->id)->where('d.detalle_orden_compra_id',$cd->detalle_orden_compra_id)
+            ->where('d.producto_id',$pid)->select('d.*')->orderBy('d.id')->lockForUpdate()->get();
+        abort_unless($group->count()>1,409,'Utilice la referencia disponible de la consolidación individual.');
+        $ks=DB::table('kardex')->where('origen_tipo','CONSOLIDACION_RECEPCION')->where('origen_detalle_id',$cd->id)
+            ->where('tipo_movimiento',1)->lockForUpdate()->get();
+        abort_unless($ks->count()===1,409,'Liberación consolidada ausente o duplicada.');
+        $k=$ks->first();$release=(int)$k->id;
+        abort_unless($release>$kid&&(int)$k->sucursal_id===$sid&&(int)$k->producto_id===$pid&&(int)$k->bodega_id===$bid
+            &&$k->operacion_codigo==='CONSOLIDAR_TRANSITO'&&$k->movimiento_reversado_id===null
+            &&is_string($k->token_idempotencia)&&trim($k->token_idempotencia)!==''
+            &&(string)$k->folio_documento===(string)$con->numero_interno,409,'Liberación consolidada incompatible.');
+        abort_unless(DB::table('tipo_documentos')->where('id',$k->tipo_documento_id)->where('codigo','CONSOLIDACION_RECEPCION')
+            ->where('codigo_sii',0)->where('documento_compra',1)->where('familia','INTERNO')->exists(),409,'Documento de consolidación incompatible.');
+        abort_if(DB::table('kardex')->where('movimiento_reversado_id',$release)->exists(),409,'Liberación consolidada revertida.');
+        // No mezclar un cupo agregado histórico con cupos individuales.
+        abort_if(DB::table('inventario_operaciones')->where('referencia_kardex_id',$release)->lockForUpdate()->get(['id'])->isNotEmpty()
+            ||DB::table('inventario_operaciones_detalle')->where('kardex_referencia_id',$release)->lockForUpdate()->get(['id'])->isNotEmpty(),409,'Existe historial agregado; requiere conciliación documental.');
+        abort_unless(config('devoluciones.historial_verificado')===true,409,'Historial individual no acreditado.');
+        $total=BigDecimal::zero();$value=BigDecimal::zero();$sources=[];
+        foreach($group as $d){
+            $r=DB::table('recepciones')->where('id',$d->recepcion_id)->lockForUpdate()->first();
+            abort_unless($r&&(int)$r->recepcion_tipo===1&&in_array(DB::table('estados')->where('id',$r->estado_id)->value('codigo'),
+                ['RECEPCIONADA','DESCUADRADA','FINALIZADA'],true),409,'Recepción de consolidación incompatible.');
+            [$c,$o]=$this->compra($r,$sid,$bid);[$q,$cost]=$this->linea($d,$o,$pid);
+            abort_unless((int)$con->orden_compra_id===(int)$o->id&&(int)$con->proveedor_id===(int)$c->proveedor_id,409,'Origen comercial incompatible.');
+            abort_if(DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)->where('tipo_movimiento',1)->exists(),409,'Recepción también liberada directamente.');
+            $this->comprobarTransito($d,$c,$k,$q,$cost);
+            $t=DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)->where('operacion_codigo','ENTRADA_TRANSITO')->lockForUpdate()->first();
+            abort_unless($t&&$t->movimiento_reversado_id===null&&is_string($t->token_idempotencia)&&trim($t->token_idempotencia)!=='',409,'Tránsito no vigente.');
+            foreach(['anterior','actual'] as $state)abort_unless($this->qty($t->{'fisico_'.$state})->isEqualTo(
+                $this->qty($t->{'cantidad_'.$state})->plus($this->qty($t->{'transito_'.$state}))->plus($this->qty($t->{'comprometido_'.$state}))),409,'Identidad de tránsito incoherente.');
+            $tid=(int)$t->id;abort_unless(!isset($sources[$tid]),409,'Tránsito duplicado.');
+            $sources[$tid]=[$d,$r,$c,$o,$q,$cost];
+            $total=$total->plus($q);$value=$value->plus($q->multipliedBy($cost));
+        }
+        abort_unless(isset($sources[$kid])&&$total->isPositive()&&$this->qty($cd->cantidad_aceptada)->isEqualTo($total),409,'Cantidad consolidada no atribuible.');
+        $round=defined(\Brick\Math\RoundingMode::class.'::HalfUp')?constant(\Brick\Math\RoundingMode::class.'::HalfUp'):constant(\Brick\Math\RoundingMode::class.'::HALF_UP');
+        $weighted=$value->dividedBy($total,8,$round);
+        abort_unless($this->qty($cd->costo_unitario_neto_ponderado)->isEqualTo($weighted),409,'Costo consolidado no atribuible.');
+        $this->comprobarKardex($k,$total,$weighted,true);
+        // Verificar TODOS los cupos, incluso hermanos no seleccionados.
+        $historial=null;
+        foreach($sources as $tid=>[$d,$r,$c,$o,$q,$cost]){
+            $h=(new LectorSaldoDevolucionReferencia())->leer($sid,$pid,$bid,$tid,(string)$q,(string)$cost,(int)$c->documento_id,(string)$c->folio,
+                'COMPRA_DISPONIBLE',$tid===$kid?$propia:null,$release);
+            if($tid===$kid)$historial=$h;
+        }
+        [$d,$r,$c,$o,$q,$cost]=$sources[$kid];
+        abort_unless(is_array($historial),409,'Historial no acreditado.');
+        return ['referencia_kardex_id'=>$kid,'kardex_liberacion_id'=>$release,'compra_id'=>(int)$c->id,'recepcion_id'=>(int)$r->id,
+            'recepcion_detalle_id'=>(int)$d->id,'consolidacion_id'=>(int)$con->id,'orden_compra_id'=>(int)$o->id,'proveedor_id'=>(int)$c->proveedor_id,
+            'tipo_documento_id'=>(int)$c->documento_id,'folio'=>(string)$c->folio,'producto_id'=>$pid,'bodega_id'=>$bid,'sucursal_id'=>$sid,
+            'cantidad_original'=>(string)$q,'costo_especifico'=>(string)$cost,'origen_fisico_acreditado'=>true,'nota_credito_acreditada'=>false,
+            'solo_lectura'=>true,'historial'=>$historial,'saldo_solicitable'=>$historial['disponible_para_solicitar']];
+    }
+
     public function verificar(int $kid,int $sid,int $motivo,?int $propia=null): array {
         $cfg=config('devoluciones.origenes_verificados',[])[$motivo]??null;
         abort_unless(DB::transactionLevel()>0&&$kid>0&&$sid>0&&config('devoluciones.referencias_verificadas')===true
@@ -72,7 +149,9 @@ final class ReferenciaDevolucionCompra
         abort_unless(DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->where('b.id',$bid)->where('b.activo',1)->where('bs.sucursal_id',$sid)->lockForUpdate()->first(),404,'Bodega no disponible.');
         $k=DB::table('kardex')->where('id',$kid)->lockForUpdate()->first();
         abort_unless($k&&(int)$k->sucursal_id===$sid&&(int)$k->producto_id===$pid&&(int)$k->bodega_id===$bid
-            &&(int)$k->tipo_movimiento===1&&(int)$k->origen_detalle_id>0&&$k->token_idempotencia!==null,409,'Entrada de compra no acreditada.');
+            &&(int)$k->origen_detalle_id>0&&$k->token_idempotencia!==null&&$k->movimiento_reversado_id===null,409,'Entrada de compra no acreditada.');
+        if($k->origen_tipo==='RECEPCION'&&$k->operacion_codigo==='ENTRADA_TRANSITO')return $this->verificarConsolidadoMultiple($k,$sid,$pid,$bid,$propia);
+        abort_unless((int)$k->tipo_movimiento===1,409,'Movimiento no incorporado al disponible.');
         $consolidado=$k->origen_tipo==='CONSOLIDACION_RECEPCION'&&$k->operacion_codigo==='CONSOLIDAR_TRANSITO';
         abort_unless($consolidado||($k->origen_tipo==='RECEPCION'&&in_array($k->operacion_codigo,['ENTRADA_DIRECTA','LIBERAR_TRANSITO_DIRECTO'],true)),409,'Movimiento no incorporado al disponible.');
         $matches=DB::table('kardex')->where('origen_tipo',$k->origen_tipo)->where('origen_detalle_id',$k->origen_detalle_id)->where('tipo_movimiento',1)->lockForUpdate()->get();

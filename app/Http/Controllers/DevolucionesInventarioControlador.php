@@ -61,8 +61,27 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
             if(in_array($code,[601,606],true)){
                 $q->where('k.origen_tipo','AJUSTE_INVENTARIO')->where('k.operacion_codigo','DESPACHAR')->where('k.tipo_movimiento',config('reservas.tipo_kardex_despachar'));
             }else{
-                $q->where('k.tipo_movimiento',1)->where(fn($x)=>$x->where(fn($y)=>$y->where('k.origen_tipo','RECEPCION')->whereIn('k.operacion_codigo',['ENTRADA_DIRECTA','LIBERAR_TRANSITO_DIRECTO']))
-                    ->orWhere(fn($y)=>$y->where('k.origen_tipo','CONSOLIDACION_RECEPCION')->where('k.operacion_codigo','CONSOLIDAR_TRANSITO')));
+                // Una consolidación multi-origen ofrece sus documentos individuales, nunca el cupo agregado.
+                // Candidatos solamente: origen() acredita la totalidad del grupo e historial bajo bloqueo.
+                $multi="EXISTS (SELECT 1 FROM recepciones_consolidadas_detalle cd
+                    JOIN recepciones r ON r.recepcion_consolidada_id=cd.recepcion_consolidada_id
+                    JOIN recepcion_detalle d ON d.recepcion_id=r.id AND d.detalle_orden_compra_id=cd.detalle_orden_compra_id AND d.producto_id=cd.producto_id
+                    WHERE cd.id=k.origen_detalle_id GROUP BY cd.id HAVING COUNT(*)>1)";
+                $individual="EXISTS (SELECT 1 FROM recepcion_detalle d
+                    JOIN recepciones r ON r.id=d.recepcion_id
+                    JOIN recepciones_consolidadas c ON c.id=r.recepcion_consolidada_id
+                    JOIN estados e ON e.id=c.estado_id
+                    JOIN recepciones_consolidadas_detalle cd ON cd.recepcion_consolidada_id=c.id AND cd.detalle_orden_compra_id=d.detalle_orden_compra_id AND cd.producto_id=d.producto_id
+                    JOIN recepciones r2 ON r2.recepcion_consolidada_id=c.id
+                    JOIN recepcion_detalle d2 ON d2.recepcion_id=r2.id AND d2.detalle_orden_compra_id=d.detalle_orden_compra_id AND d2.producto_id=d.producto_id AND d2.id<>d.id
+                    JOIN kardex l ON l.origen_tipo='CONSOLIDACION_RECEPCION' AND l.origen_detalle_id=cd.id AND l.operacion_codigo='CONSOLIDAR_TRANSITO' AND l.tipo_movimiento=1
+                    WHERE d.id=k.origen_detalle_id AND d.producto_id=k.producto_id AND e.codigo='CONSOLIDADA'
+                        AND c.sucursal_id=k.sucursal_id AND c.bodega_id=k.bodega_id AND l.sucursal_id=k.sucursal_id
+                        AND l.producto_id=k.producto_id AND l.bodega_id=k.bodega_id AND l.id>k.id AND l.movimiento_reversado_id IS NULL)";
+                $q->where(fn($x)=>$x
+                    ->where(fn($y)=>$y->where('k.tipo_movimiento',1)->where('k.origen_tipo','RECEPCION')->whereIn('k.operacion_codigo',['ENTRADA_DIRECTA','LIBERAR_TRANSITO_DIRECTO']))
+                    ->orWhere(fn($y)=>$y->where('k.tipo_movimiento',1)->where('k.origen_tipo','CONSOLIDACION_RECEPCION')->where('k.operacion_codigo','CONSOLIDAR_TRANSITO')->whereRaw('NOT '.$multi))
+                    ->orWhere(fn($y)=>$y->where('k.tipo_movimiento',3)->where('k.origen_tipo','RECEPCION')->where('k.operacion_codigo','ENTRADA_TRANSITO')->whereRaw($individual)));
             }
             $term=trim($v['buscar']??'');
             if($term!=='')$q->where(fn($x)=>$x->where('k.folio_documento','like','%'.$term.'%')->orWhere('p.sku','like','%'.$term.'%')->orWhere('p.nombre','like','%'.$term.'%')->orWhere('b.nombre','like','%'.$term.'%'));

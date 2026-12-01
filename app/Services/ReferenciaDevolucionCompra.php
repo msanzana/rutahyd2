@@ -190,7 +190,14 @@ final class ReferenciaDevolucionCompra
         }
         $libera=$consolidado||$k->operacion_codigo==='LIBERAR_TRANSITO_DIRECTO';
         $this->comprobarKardex($k,$q,$cost,$libera);
-        if($libera)$this->comprobarTransito($d,$c,$k,$q,$cost);
+        if($libera){
+            $this->comprobarTransito($d,$c,$k,$q,$cost);
+            // Una línea que ya tiene cupo individual no puede reutilizarse vía ingreso agregado.
+            $tid=DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)
+                ->where('operacion_codigo','ENTRADA_TRANSITO')->value('id');
+            abort_if(DB::table('inventario_operaciones')->where('referencia_kardex_id',$tid)->lockForUpdate()->get(['id'])->isNotEmpty()
+                ||DB::table('inventario_operaciones_detalle')->where('kardex_referencia_id',$tid)->lockForUpdate()->get(['id'])->isNotEmpty(),409,'Existe historial individual; no duplicar cupo de la compra.');
+        }
         else abort_if(DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)->where('operacion_codigo','ENTRADA_TRANSITO')->exists(),409,'Entrada directa con tránsito previo.');
         abort_if(DB::table('kardex')->where('movimiento_reversado_id',$kid)->exists(),409,'Entrada original revertida.');
         $historial=[];

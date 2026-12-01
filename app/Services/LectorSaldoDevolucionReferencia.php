@@ -17,7 +17,7 @@ final class LectorSaldoDevolucionReferencia
     private function positivo(mixed $v): BigDecimal {
         $x=$this->dec($v);abort_unless($x->isPositive(),409,'Cantidad o costo no positivo.');return $x;
     }
-    public function leer(int $sid,int $pid,int $bid,int $kid,string $cantidad,string $costo,int $doc,string $folio,string $origen,?int $propia=null): array {
+    public function leer(int $sid,int $pid,int $bid,int $kid,string $cantidad,string $costo,int $doc,string $folio,string $origen,?int $propia=null,?int $liberacion=null): array {
         abort_unless(DB::transactionLevel()>0&&config('devoluciones.historial_verificado')===true&&min($sid,$pid,$bid,$kid,$doc)>0
             &&trim($folio)!==''&&in_array($origen,['COMPRA_DISPONIBLE','DESPACHO_RESERVA_712'],true),409,'Historial de devolución no habilitado.');
         $cost=$this->positivo($costo);$this->positivo($cantidad);
@@ -25,6 +25,13 @@ final class LectorSaldoDevolucionReferencia
         $original=DB::table('kardex')->where('id',$kid)->lockForUpdate()->first();
         abort_unless($original&&(int)$original->sucursal_id===$sid&&(int)$original->producto_id===$pid&&(int)$original->bodega_id===$bid
             &&$this->positivo($original->cantidad_documento)->isEqualTo($cantidad)&&$this->positivo($original->costo_unitario_neto)->isEqualTo($cost),409,'Origen cambió.');
+        if($liberacion!==null){
+            abort_unless($origen==='COMPRA_DISPONIBLE'&&$liberacion>$kid&&(int)$original->tipo_movimiento===3
+                &&$original->origen_tipo==='RECEPCION'&&$original->operacion_codigo==='ENTRADA_TRANSITO',409,'Referencia individual incompatible.');
+            $release=DB::table('kardex')->where('id',$liberacion)->lockForUpdate()->first();
+            abort_unless($release&&(int)$release->sucursal_id===$sid&&(int)$release->producto_id===$pid&&(int)$release->bodega_id===$bid
+                &&(int)$release->tipo_movimiento===1&&$release->origen_tipo==='CONSOLIDACION_RECEPCION'&&$release->operacion_codigo==='CONSOLIDAR_TRANSITO',409,'Liberación de referencia incompatible.');
+        }
         $codes=$origen==='COMPRA_DISPONIBLE'?[602]:[601,606];
         $cfg=config('devoluciones.contratos',[]);$origins=config('devoluciones.origenes_verificados',[]);
         $clase=config('devoluciones.clase_operacion');$docInterno=config('devoluciones.tipo_documento_interno');
@@ -61,7 +68,7 @@ final class LectorSaldoDevolucionReferencia
                 abort_unless($ks->count()===1&&(int)$d->kardex_id===(int)$ks->first()->id&&$o->token_confirmacion!==null
                     &&(int)$o->confirmado_por>0&&$o->anulado_por===null&&(int)$o->aprobado_por>0&&(int)$o->aprobado_por!==(int)$o->creado_por,409,'Confirmación de devolución incompatible.');
                 $k=$ks->first();$movement=(int)$k->id;
-                abort_unless($movement>$kid&&(int)$k->sucursal_id===$sid&&(int)$k->producto_id===$pid&&(int)$k->bodega_id===$bid
+                abort_unless($movement>($liberacion??$kid)&&(int)$k->sucursal_id===$sid&&(int)$k->producto_id===$pid&&(int)$k->bodega_id===$bid
                     &&$k->operacion_codigo===$o->regla_snapshot&&(int)$k->tipo_movimiento===($entrada?1:2)
                     &&(int)$k->tipo_documento_id===$docInterno&&is_string($o->numero_interno)&&trim($o->numero_interno)!==''
                     &&(string)$k->folio_documento===$o->numero_interno&&$k->token_idempotencia!==null

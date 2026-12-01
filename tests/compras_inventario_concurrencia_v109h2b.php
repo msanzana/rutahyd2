@@ -15,6 +15,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 function check(bool $ok,string $message): void { if(!$ok)throw new RuntimeException($message); }
 check(DB::connection()->getDriverName()==='mysql'&&DB::getDatabaseName()==='rutahyd_v109h2b_ci'&&config('app.env')==='testing'&&config('database.connections.mysql.host')==='127.0.0.1'&&function_exists('pcntl_fork')&&function_exists('posix_kill'),'Solo MariaDB CI aislado');
 check(DB::selectOne('SELECT DATABASE() AS db')->db==='rutahyd_v109h2b_ci','Base incorrecta');
+$mysql=true;
 foreach([
 "CREATE TABLE sucursales(id BIGINT PRIMARY KEY,activo TINYINT,codigo VARCHAR(20))",
 "CREATE TABLE roles(id BIGINT PRIMARY KEY,codigo VARCHAR(30))",

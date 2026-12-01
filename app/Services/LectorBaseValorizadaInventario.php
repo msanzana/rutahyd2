@@ -8,6 +8,15 @@ use Illuminate\Support\Facades\DB;
 /** V109C5B: identifica tránsito interno acreditado bajo bloqueo de producto y saldos. */
 final class LectorBaseValorizadaInventario
 {
+    /** Base empresarial: nunca recibe sucursal o bodega como filtro.
+     * El permiso operativo se acredita aparte; no concede acceso a stock ajeno. */
+    public function leerGlobal(int $pid): array {
+        abort_unless(DB::transactionLevel()>0&&$pid>0,500,'Valorización global sin transacción.');
+        abort_unless(DB::table('productos')->where('id',$pid)->lockForUpdate()->first(),409,'Producto inexistente.');
+        $stocks=DB::table('stock')->where('producto_id',$pid)->orderBy('bodega_id')->lockForUpdate()->get();
+        return ['saldos'=>$stocks,'base'=>$this->leer($pid,$stocks)];
+    }
+
     public function leer(int $pid,iterable $stocks): array {
         abort_unless(DB::transactionLevel()>0,500,'Valorización sin transacción.');
         // Todos los escritores de inventario deben bloquear el producto antes de modificar saldos.

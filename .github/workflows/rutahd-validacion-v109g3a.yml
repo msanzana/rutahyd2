@@ -1,339 +1,155 @@
 
-name: Ruta H&D - Empaquetado V109G6D
+name: Ruta H&D - Validacion concurrente V109H1
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
-  actions: read
+
 concurrency:
   group: rutahd-validacion-v109g3a
   cancel-in-progress: false
 
-env:
-  BACKEND_BASE: 'f0f621a82d953b4a718bb09245cfa9c769c7d92f'
-  BACKEND_CANDIDATO: '51c6986ca0f3fed62f7f6dbdfc40754528506efd'
-  FRONTEND_BASE: '951f5d33546bf76914a5061ebe5333e524cfb19f'
-  FRONTEND_CANDIDATO: '9c1b0a33c5754eb0ceeae9752a301b4edd4fda88'
-
 jobs:
-  empaquetado:
-    name: V109G6D - Paquete de revision cerrado
+  concurrencia:
+    name: V109H1 - Concurrencia real MariaDB aislada
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
+          MARIADB_ROOT_HOST: '%'
+          MARIADB_DATABASE: rutahyd_v109h1_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      BACKEND_BASE: '51c6986ca0f3fed62f7f6dbdfc40754528506efd'
+      BACKEND_CANDIDATO: 'fff0315629dc660cd824fb10c8b2d04986211e29'
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: rutahyd_v109h1_ci
+      DB_USERNAME: root
+      DB_PASSWORD: temporal_ci_solamente
 
     steps:
-      - name: Acreditar validaciones anteriores
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46337298319" \
-            > g6c.json
-
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46330658586" \
-            > g6a.json
-
-          python3 - <<'PY'
-          import json
-          checks = [
-              ('g6c.json', 46337298319,
-               '20b8ad3678684f1da5cbc0a7031049254f937da3'),
-              ('g6a.json', 46330658586,
-               'a783ad4377cb624798f20e15ee0c4c3563142542'),
-          ]
-          for path, rid, sha in checks:
-              r = json.load(open(path))
-              assert r['id'] == rid
-              assert r['head_sha'] == sha
-              assert r['head_branch'] == 'main'
-              assert r['status'] == 'completed'
-              assert r['conclusion'] == 'success'
-          print('V109G6D_VALIDACIONES_ACREDITADAS')
-          PY
-
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.BACKEND_CANDIDATO }}
-          path: backend
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/checkout@v4
-        with:
-          repository: msanzana/rutahyd2front
-          ref: ${{ env.FRONTEND_CANDIDATO }}
-          path: frontend
           fetch-depth: 0
           persist-credentials: false
 
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Verificar referencias exactas
+      - name: Verificar candidato y delta
         shell: bash
         run: |
           set -euo pipefail
 
-          test "$(git -C backend rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-          test "$(git -C frontend rev-parse HEAD)" = "$FRONTEND_CANDIDATO"
+          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
 
-          git -C backend merge-base --is-ancestor \
+          git merge-base --is-ancestor \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO"
 
-          git -C frontend merge-base --is-ancestor \
-            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO"
+          test "$(git diff --name-only \
+            "$BACKEND_BASE" "$BACKEND_CANDIDATO")" \
+            = 'tests/devoluciones_concurrencia_v109h1.php'
 
-          echo V109G6D_REFERENCIAS_OK
-
-      - name: Construir paquete con alcance exacto
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          import hashlib
-          import os
-          import subprocess
-          from pathlib import Path
-
-          backend = {
-              'app/Http/Controllers/AjustesGeneralesControlador.php',
-              'app/Http/Controllers/DevolucionesInventarioControlador.php',
-              'app/Http/Controllers/TiposDocumentosControlador.php',
-              'app/Services/DocumentoInternoDevolucion.php',
-              'app/Services/GrafoReferenciasDevolucion.php',
-              'app/Services/LectorEvidenciaDevolucion.php',
-              'app/Services/LectorSaldoDevolucionReferencia.php',
-              'app/Services/PlanDevolucionInventario.php',
-              'app/Services/PlanDevolucionMixta.php',
-              'app/Services/ReferenciaDevolucionCompra.php',
-              'app/Services/ReferenciaDevolucionDespacho.php',
-              'app/Services/SaldoDevolucionMixta.php',
-              'app/Services/SaldoDevolucionReferencia.php',
-              'app/Services/VerificadorDetalleDevolucion.php',
-              'config/devoluciones.php',
-              'routes/api.php',
-          }
-
-          frontend = {
-              'assets/js/app-produccion.js',
-              'assets/js/catalogos-api.js',
-              'assets/js/inventario-v104.js',
-              'index.html',
-          }
-
-          referencias_backend = {
-              'app/Http/Controllers/AjustesGeneralesControlador.php',
-              'app/Http/Controllers/TiposDocumentosControlador.php',
-              'routes/api.php',
-          }
-
-          root = Path('paquete')
-          root.mkdir(exist_ok=False)
-
-          def git(repo, *args):
-              return subprocess.check_output(
-                  ['git', '-C', repo, *args]
-              )
-
-          def write(name, content):
-              path = root / name
-              path.parent.mkdir(parents=True, exist_ok=True)
-              path.write_bytes(content)
-
-          for repo, expected, references in [
-              ('backend', backend, referencias_backend),
-              ('frontend', frontend, frontend),
-          ]:
-              base = os.environ[repo.upper() + '_BASE']
-              candidate = os.environ[repo.upper() + '_CANDIDATO']
-
-              raw = git(repo, 'diff', '--name-status',
-                        base, candidate).decode()
-
-              actual = {}
-
-              for line in raw.splitlines():
-                  status, path = line.split('\t', 1)
-                  assert status in {'A', 'M'}, line
-                  if path.startswith('tests/'):
-                      assert status == 'A', line
-                      continue
-                  actual[path] = status
-
-              assert set(actual) == expected, actual
-              assert {
-                  p for p, s in actual.items() if s == 'M'
-              } == references
-
-              for path in sorted(expected):
-                  content = git(repo, 'show', candidate + ':' + path)
-                  assert content
-                  write('candidato/' + repo + '/' + path, content)
-
-                  if path in references:
-                      original = git(repo, 'show', base + ':' + path)
-                      assert original and original != content
-                      write('referencia/' + repo + '/' + path, original)
-
-          assert len(backend) == 16
-          assert len(frontend) == 4
-
-          candidates = list((root / 'candidato').rglob('*'))
-          references = list((root / 'referencia').rglob('*'))
-
-          assert sum(p.is_file() for p in candidates) == 20
-          assert sum(p.is_file() for p in references) == 7
-
-          manifest = []
-
-          for path in sorted(root.rglob('*')):
-              if path.is_file():
-                  digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                  manifest.append(
-                      digest + '  ' + path.relative_to(root).as_posix()
-                  )
-
-          assert len(manifest) == 27
-
-          (root / 'SHA256SUMS').write_text(
-              '\n'.join(manifest) + '\n', encoding='ascii'
-          )
-
-          (root / 'ESTADO.txt').write_text(
-              'V109G6D: PAQUETE DE REVISION CERRADO\n'
-              'Backend: 16 archivos.\n'
-              'Frontend: 4 archivos.\n'
-              'Referencias GitHub: 7 archivos.\n'
-              'Validacion G6A: 46330658586.\n'
-              'Validacion G6C: 46337298319.\n'
-              'Requiere reconciliar rutas e index productivos F6B.\n'
-              'Todas las escrituras de devoluciones cerradas.\n'
-              'Sin DDL, secretos, FTPS ni publicacion.\n',
-              encoding='utf-8'
-          )
-
-          print('V109G6D_ALCANCE_OK')
-          PY
-
-      - name: Verificar integridad y sintaxis
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          (
-            cd paquete
-            sha256sum --check --strict SHA256SUMS
-          )
-
-          find paquete/candidato/backend \
-            -type f -name '*.php' -print0 \
-            | xargs -0 -r -n 1 php -l
-
-          find paquete/candidato/frontend \
-            -type f -name '*.js' -print0 \
-            | xargs -0 -r -n 1 node --check
-
-          echo V109G6D_INTEGRIDAD_OK
-
-      - name: Comprobar guardas sin ejecutar codigo candidato
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-
-          p = Path('paquete/candidato/backend/config/devoluciones.php')
-          source = p.read_text(encoding='utf-8')
-
-          expected = {
-              'mixto_verificado': 'false',
-              'mixto_referencias_verificadas': 'false',
-              'historial_verificado': 'false',
-              'clase_operacion': 'null',
-              'tipo_documento_interno': 'null',
-              'origenes_verificados': '[]',
-              'contratos': '[]',
-              'referencias_verificadas': 'false',
-              'escrituras': 'false',
-              'integracion_comercial_verificada': 'false',
-              'aislamiento_verificado': 'false',
-          }
-
-          normalized = re.sub(r'\s+', '', source)
-          normalized = re.sub(r'//[^\n]*', '', source)
-          match = re.search(r'return\s*\[(.*?)\]\s*;', normalized, re.S)
-          assert match
-
-          entries = re.findall(
-              r"'([a-z_]+)'\s*=>\s*(false|null|\[\])",
-              match.group(1)
-          )
-
-          assert len(entries) == 11
-          assert dict(entries) == expected
-
-          canonical = ','.join(
-              "'" + key + "'=>" + value
-              for key, value in entries
-          )
-
-          assert re.sub(r'\s+', '', match.group(1)) == canonical
-
-          print('V109G6D_GUARDAS_OK')
-          PY
-
-      - name: Confirmar configuraciones ajenas intactas
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          git -C backend diff --exit-code \
+          git diff --exit-code \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- config/perdidas.php \
-            config/reservas.php \
-            config/conteos.php \
-            config/traspasos.php \
-            database .github
+            -- app config routes database .github
 
-          echo V109G6D_CONTINUIDAD_OK
+          php -l tests/devoluciones_concurrencia_v109h1.php
 
-      - name: Publicar artefacto de revision en GitHub
-        id: package
-        uses: actions/upload-artifact@v4
-        with:
-          name: rutahd-v109g6d-paquete-revision
-          path: paquete/
-          retention-days: 30
-          if-no-files-found: error
+          echo V109H1_DELTA_OK
 
-      - name: Registrar cierre de empaquetado
+      - name: Verificar entorno aislado y guardas
         shell: bash
-        env:
-          ARTIFACT_ID: ${{ steps.package.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ steps.package.outputs.artifact-digest }}
         run: |
           set -euo pipefail
 
-          {
-            echo '## V109G6D - Empaquetado correcto'
-            echo "- Artefacto: $ARTIFACT_ID"
-            echo "- SHA256: $ARTIFACT_DIGEST"
-            echo '- Backend: 16 archivos'
-            echo '- Frontend: 4 archivos'
-            echo '- Referencias: 7 archivos'
-            echo '- Escrituras cerradas'
-            echo '- Sin publicacion productiva'
-          } >> "$GITHUB_STEP_SUMMARY"
+          test ! -f .env
+          test "$APP_ENV" = testing
+          test "$DB_CONNECTION" = mysql
+          test "$DB_HOST" = 127.0.0.1
+          test "$DB_PORT" = 3306
+          test "$DB_DATABASE" = rutahyd_v109h1_ci
 
-          echo V109G6D_PAQUETE_OK
+          php -r 'if(!function_exists("pcntl_fork")||!function_exists("posix_kill"))exit(1);'
+
+          php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
+
+          echo V109H1_GUARDAS_OK
+
+      - name: Instalar dependencias
+        run: |
+          composer install \
+            --no-interaction \
+            --prefer-dist \
+            --no-progress
+
+      - name: Ejecutar prueba concurrente
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p resultados
+
+          timeout 180s php \
+            tests/devoluciones_concurrencia_v109h1.php \
+            2>&1 | tee resultados/concurrencia.log
+
+          for marker in \
+            V109H1_SOLICITUD_CONCURRENTE_OK \
+            V109H1_CONFIRMACION_CONCURRENTE_OK \
+            V109H1_CONCURRENCIA_OK
+          do
+            grep -Fx "$marker" resultados/concurrencia.log
+          done
+
+      - name: Registrar cierre
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          printf '%s\n' \
+            'V109H1_VALIDACION_OK' \
+            'Dos procesos y conexiones MariaDB independientes.' \
+            'Proteccion contra exceso documental concurrente.' \
+            'Confirmacion idempotente concurrente.' \
+            'Stock, CPP y Kardex conciliados.' \
+            'Configuraciones productivas intactas.' \
+            'Sin DDL productivo ni publicacion.' \
+            "Candidato: $BACKEND_CANDIDATO" \
+            > resultados/ESTADO.txt
+
+          cat resultados/ESTADO.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109h1-concurrencia
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn

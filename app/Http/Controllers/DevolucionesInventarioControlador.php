@@ -143,14 +143,9 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
         abort_unless($p&&$b,409,'Producto o bodega no disponible.');
         abort_if(DB::table('saldos_inventario as s')->join('presentaciones_productos as pp','pp.id','=','s.presentacion_id')->where('pp.producto_id',$pid)->where('s.cantidad','<>',0)->exists(),409,'Inventario anterior no conciliado.');
         abort_if(DB::table('inventario_traspasos_detalle')->where('producto_id',$pid)->whereRaw('cantidad_despachada>cantidad_recibida+cantidad_regularizada')->exists(),409,'Traspaso pendiente de valorización.');
-        $base=BigDecimal::zero()->toScale(8);$stock=null;$seen=[];
-        foreach(DB::table('stock')->where('producto_id',$pid)->orderBy('bodega_id')->lockForUpdate()->get() as $s){
-            $key=(int)$s->bodega_id;
-            abort_unless($key>0&&!isset($seen[$key]),409,'Stock duplicado.');$seen[$key]=true;
-            $a=$this->decimal($s->disponible);$t=$this->decimal($s->transito);$c=$this->decimal($s->comprometido);$f=$this->decimal($s->cantidad_fisica);
-            abort_unless($f->isEqualTo($a->plus($t)->plus($c)),409,'Stock incoherente.');
-            $base=$base->plus($a)->plus($c);if($key===$bid)$stock=$s;
-        }
+        $global=(new \App\Services\LectorBaseValorizadaInventario())->leerGlobal($pid);
+        $base=$this->decimal($global['base']['stock_valorizado']);
+        $stock=$global['saldos']->first(fn($s)=>(int)$s->bodega_id===$bid);
         abort_unless($stock,409,'Saldo de bodega no disponible.');
         $available=$propia===null?$x['saldo_solicitable']:$x['historial']['disponible_para_propia'];
         $original=$this->decimal($x['cantidad_original']);$used=$original->minus($this->decimal($available));

@@ -29,13 +29,35 @@ final class ReferenciaDevolucionCompra
         abort_unless(DB::table('tipo_documentos')->where('id',$c->documento_id)->where('documento_compra',1)->where('activo',1)->exists(),409,'Tipo de documento de compra incompatible.');
         return [$c,$o];
     }
-    private function linea(object $d,object $o,int $pid): array {
+    private function linea(object $d,object $o,int $pid,bool $permiteCero=false): array {
         $q=$this->qty($d->cantidad_aceptada);$cost=$this->qty($d->costo_unitario_neto);
         abort_unless((int)$d->producto_id===$pid&&$d->presentacion_id===null&&$this->qty($d->unidades_por_presentacion_snapshot)->isEqualTo(1)
-            &&$q->isPositive()&&$cost->isPositive()&&$q->isLessThanOrEqualTo($this->qty($d->cantidad_recibida)),409,'Detalle de compra no conciliable.');
+            &&($permiteCero||$q->isPositive())&&($q->isZero()||$cost->isPositive())&&$q->isLessThanOrEqualTo($this->qty($d->cantidad_recibida)),409,'Detalle de compra no conciliable.');
         $ol=DB::table('detalles_ordenes_compra')->where('id',$d->detalle_orden_compra_id)->where('orden_compra_id',$o->id)->where('producto_id',$pid)->lockForUpdate()->first();
         abort_unless($ol,409,'Detalle de orden incompatible.');
         return [$q,$cost];
+    }
+    /** Cantidad física acreditada y cupo facturado son magnitudes distintas.
+     * Una diferencia no constituye por sí misma una regularización fiscal. */
+    private function cupoConsolidado(object $d,object $r,object $c,BigDecimal $q,BigDecimal $cost): array {
+        $cl=DB::table('compras_detalle')->where('id',$d->compra_detalle_id)->where('compra_id',$c->id)
+            ->where('producto_id',$d->producto_id)->lockForUpdate()->first();
+        $doc=$this->qty($d->cantidad_documentada);$received=$this->qty($d->cantidad_recibida);
+        abort_unless($cl&&$doc->isPositive()&&$this->qty($cl->cantidad)->isEqualTo($doc)
+            &&$this->qty($cl->costo_unitario_neto)->isEqualTo($cost)&&$q->isEqualTo($received)
+            &&$this->qty($d->cantidad_rechazada)->isZero(),409,'Cantidad o costo no atribuido al documento de compra.');
+        $delta=$received->minus($doc);
+        if(!$delta->isZero()){
+            abort_unless($this->estado($r,'DESCUADRADA')||$this->estado($r,'FINALIZADA'),409,'Estado de diferencia incompatible.');
+            $diff=DB::table('recepcion_diferencias')->where('recepcion_id',$r->id)->where('recepcion_detalle_id',$d->id)
+                ->where('producto_id',$d->producto_id)->where('motivo','Cantidad física distinta del documento.')->lockForUpdate()->get();
+            abort_unless($diff->count()===1,409,'Diferencia física no acreditada.');
+            $x=$diff->first();
+            abort_unless($x->tipo_diferencia===($delta->isNegative()?'FALTANTE':'EXCEDENTE')
+                &&$this->qty($x->cantidad_documentada)->isEqualTo($doc)&&$this->qty($x->cantidad_contada)->isEqualTo($received)
+                &&$this->qty($x->cantidad_diferencia)->isEqualTo($delta->abs()),409,'Diferencia documental incompatible.');
+        }
+        return [(int)$cl->id,$q->isGreaterThan($doc)?$doc:$q];
     }
     private function comprobarKardex(object $k,BigDecimal $q,BigDecimal $cost,bool $libera): void {
         $a0=$this->qty($k->cantidad_anterior);$a1=$this->qty($k->cantidad_actual);
@@ -105,20 +127,23 @@ final class ReferenciaDevolucionCompra
             $r=DB::table('recepciones')->where('id',$d->recepcion_id)->lockForUpdate()->first();
             abort_unless($r&&(int)$r->recepcion_tipo===1&&in_array(DB::table('estados')->where('id',$r->estado_id)->value('codigo'),
                 ['RECEPCIONADA','DESCUADRADA','FINALIZADA'],true),409,'Recepción de consolidación incompatible.');
-            [$c,$o]=$this->compra($r,$sid,$bid);[$q,$cost]=$this->linea($d,$o,$pid);
-            $cl=DB::table('compras_detalle')->where('id',$d->compra_detalle_id)->where('compra_id',$c->id)->where('producto_id',$pid)->lockForUpdate()->first();
-            abort_unless($cl&&!isset($purchaseLines[(int)$cl->id])&&$this->qty($cl->cantidad)->isEqualTo($this->qty($d->cantidad_documentada))
-                &&$this->qty($cl->costo_unitario_neto)->isEqualTo($cost)&&$q->isLessThanOrEqualTo($this->qty($cl->cantidad)),409,'Cantidad o costo no atribuido al documento de compra.');
-            $purchaseLines[(int)$cl->id]=true;
+            [$c,$o]=$this->compra($r,$sid,$bid);[$q,$cost]=$this->linea($d,$o,$pid,true);
+            [$purchaseLine,$cap]=$this->cupoConsolidado($d,$r,$c,$q,$cost);
+            abort_if(isset($purchaseLines[$purchaseLine]),409,'Detalle de compra duplicado.');
+            $purchaseLines[$purchaseLine]=true;
             abort_unless((int)$con->orden_compra_id===(int)$o->id&&(int)$con->proveedor_id===(int)$c->proveedor_id,409,'Origen comercial incompatible.');
             abort_if(DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)->where('tipo_movimiento',1)->exists(),409,'Recepción también liberada directamente.');
+            if($q->isZero()){
+                abort_if(DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)->lockForUpdate()->get(['id'])->isNotEmpty(),409,'Línea sin unidades con movimiento.');
+                continue;
+            }
             $this->comprobarTransito($d,$c,$k,$q,$cost);
             $t=DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)->where('operacion_codigo','ENTRADA_TRANSITO')->lockForUpdate()->first();
             abort_unless($t&&$t->movimiento_reversado_id===null&&is_string($t->token_idempotencia)&&trim($t->token_idempotencia)!=='',409,'Tránsito no vigente.');
             foreach(['anterior','actual'] as $state)abort_unless($this->qty($t->{'fisico_'.$state})->isEqualTo(
                 $this->qty($t->{'cantidad_'.$state})->plus($this->qty($t->{'transito_'.$state}))->plus($this->qty($t->{'comprometido_'.$state}))),409,'Identidad de tránsito incoherente.');
             $tid=(int)$t->id;abort_unless(!isset($sources[$tid]),409,'Tránsito duplicado.');
-            $sources[$tid]=[$d,$r,$c,$o,$q,$cost];
+            $sources[$tid]=[$d,$r,$c,$o,$q,$cost,$cap];
             $total=$total->plus($q);$value=$value->plus($q->multipliedBy($cost));
         }
         abort_unless(isset($sources[$kid])&&$total->isPositive()&&$this->qty($cd->cantidad_aceptada)->isEqualTo($total),409,'Cantidad consolidada no atribuible.');
@@ -128,17 +153,17 @@ final class ReferenciaDevolucionCompra
         $this->comprobarKardex($k,$total,$weighted,true);
         // Verificar TODOS los cupos, incluso hermanos no seleccionados.
         $historial=null;
-        foreach($sources as $tid=>[$d,$r,$c,$o,$q,$cost]){
+        foreach($sources as $tid=>[$d,$r,$c,$o,$q,$cost,$cap]){
             $h=(new LectorSaldoDevolucionReferencia())->leer($sid,$pid,$bid,$tid,(string)$q,(string)$cost,(int)$c->documento_id,(string)$c->folio,
-                'COMPRA_DISPONIBLE',$tid===$kid?$propia:null,$release);
+                'COMPRA_DISPONIBLE',$tid===$kid?$propia:null,$release,(string)$cap);
             if($tid===$kid)$historial=$h;
         }
-        [$d,$r,$c,$o,$q,$cost]=$sources[$kid];
+        [$d,$r,$c,$o,$q,$cost,$cap]=$sources[$kid];
         abort_unless(is_array($historial),409,'Historial no acreditado.');
         return ['referencia_kardex_id'=>$kid,'kardex_liberacion_id'=>$release,'compra_id'=>(int)$c->id,'recepcion_id'=>(int)$r->id,
             'recepcion_detalle_id'=>(int)$d->id,'consolidacion_id'=>(int)$con->id,'orden_compra_id'=>(int)$o->id,'proveedor_id'=>(int)$c->proveedor_id,
             'tipo_documento_id'=>(int)$c->documento_id,'folio'=>(string)$c->folio,'producto_id'=>$pid,'bodega_id'=>$bid,'sucursal_id'=>$sid,
-            'cantidad_original'=>(string)$q,'costo_especifico'=>(string)$cost,'origen_fisico_acreditado'=>true,'nota_credito_acreditada'=>false,
+            'cantidad_original'=>(string)$cap,'cantidad_fisica_origen'=>(string)$q,'costo_especifico'=>(string)$cost,'origen_fisico_acreditado'=>true,'nota_credito_acreditada'=>false,
             'solo_lectura'=>true,'historial'=>$historial,'saldo_solicitable'=>$historial['disponible_para_solicitar']];
     }
 
@@ -178,7 +203,9 @@ final class ReferenciaDevolucionCompra
         }
         $r=DB::table('recepciones')->where('id',$d->recepcion_id)->lockForUpdate()->first();
         abort_unless($r,409,'Recepción inexistente.');[$c,$o]=$this->compra($r,$sid,$bid);[$q,$cost]=$this->linea($d,$o,$pid);
+        $cap=$q;
         if($consolidado){
+            [, $cap]=$this->cupoConsolidado($d,$r,$c,$q,$cost);
             abort_unless((int)$con->orden_compra_id===(int)$o->id&&(int)$con->proveedor_id===(int)$c->proveedor_id
                 &&in_array(DB::table('estados')->where('id',$r->estado_id)->value('codigo'),['RECEPCIONADA','DESCUADRADA','FINALIZADA'],true)
                 &&$this->qty($cd->cantidad_aceptada)->isEqualTo($q)&&$this->qty($cd->costo_unitario_neto_ponderado)->isEqualTo($cost),409,'Detalle consolidado no atribuible a una compra.');
@@ -202,7 +229,7 @@ final class ReferenciaDevolucionCompra
         abort_if(DB::table('kardex')->where('movimiento_reversado_id',$kid)->exists(),409,'Entrada original revertida.');
         $historial=[];
         if(config('devoluciones.historial_verificado')===true){
-            $historial=(new LectorSaldoDevolucionReferencia())->leer($sid,$pid,$bid,$kid,(string)$q,(string)$cost,(int)$c->documento_id,(string)$c->folio,'COMPRA_DISPONIBLE',$propia);
+            $historial=(new LectorSaldoDevolucionReferencia())->leer($sid,$pid,$bid,$kid,(string)$q,(string)$cost,(int)$c->documento_id,(string)$c->folio,'COMPRA_DISPONIBLE',$propia,null,$consolidado?(string)$cap:null);
         }else{
             abort_unless($propia===null,409,'Revalidación de solicitud requiere historial acreditado.');
             // No se ignoran operaciones que ya referencian la entrada.
@@ -213,7 +240,7 @@ final class ReferenciaDevolucionCompra
         return ['referencia_kardex_id'=>$kid,'compra_id'=>(int)$c->id,'recepcion_id'=>(int)$r->id,'recepcion_detalle_id'=>(int)$d->id,
             'consolidacion_id'=>$con?(int)$con->id:null,'orden_compra_id'=>(int)$o->id,'proveedor_id'=>(int)$c->proveedor_id,
             'tipo_documento_id'=>(int)$c->documento_id,'folio'=>(string)$c->folio,'producto_id'=>$pid,'bodega_id'=>$bid,'sucursal_id'=>$sid,
-            'cantidad_original'=>(string)$q,'costo_especifico'=>(string)$cost,'origen_fisico_acreditado'=>true,
-            'nota_credito_acreditada'=>false,'solo_lectura'=>true,'historial'=>$historial]+($historial?['saldo_solicitable'=>$historial['disponible_para_solicitar']]:['saldo_solicitable'=>(string)$q]);
+            'cantidad_original'=>(string)$cap,'cantidad_fisica_origen'=>(string)$q,'costo_especifico'=>(string)$cost,'origen_fisico_acreditado'=>true,
+            'nota_credito_acreditada'=>false,'solo_lectura'=>true,'historial'=>$historial]+($historial?['saldo_solicitable'=>$historial['disponible_para_solicitar']]:['saldo_solicitable'=>(string)$cap]);
     }
 }

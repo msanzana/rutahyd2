@@ -100,12 +100,16 @@ final class ReferenciaDevolucionCompra
         abort_if(DB::table('inventario_operaciones')->where('referencia_kardex_id',$release)->lockForUpdate()->get(['id'])->isNotEmpty()
             ||DB::table('inventario_operaciones_detalle')->where('kardex_referencia_id',$release)->lockForUpdate()->get(['id'])->isNotEmpty(),409,'Existe historial agregado; requiere conciliación documental.');
         abort_unless(config('devoluciones.historial_verificado')===true,409,'Historial individual no acreditado.');
-        $total=BigDecimal::zero();$value=BigDecimal::zero();$sources=[];
+        $total=BigDecimal::zero();$value=BigDecimal::zero();$sources=[];$purchaseLines=[];
         foreach($group as $d){
             $r=DB::table('recepciones')->where('id',$d->recepcion_id)->lockForUpdate()->first();
             abort_unless($r&&(int)$r->recepcion_tipo===1&&in_array(DB::table('estados')->where('id',$r->estado_id)->value('codigo'),
                 ['RECEPCIONADA','DESCUADRADA','FINALIZADA'],true),409,'Recepción de consolidación incompatible.');
             [$c,$o]=$this->compra($r,$sid,$bid);[$q,$cost]=$this->linea($d,$o,$pid);
+            $cl=DB::table('compras_detalle')->where('id',$d->compra_detalle_id)->where('compra_id',$c->id)->where('producto_id',$pid)->lockForUpdate()->first();
+            abort_unless($cl&&!isset($purchaseLines[(int)$cl->id])&&$this->qty($cl->cantidad)->isEqualTo($this->qty($d->cantidad_documentada))
+                &&$this->qty($cl->costo_unitario_neto)->isEqualTo($cost)&&$q->isLessThanOrEqualTo($this->qty($cl->cantidad)),409,'Cantidad o costo no atribuido al documento de compra.');
+            $purchaseLines[(int)$cl->id]=true;
             abort_unless((int)$con->orden_compra_id===(int)$o->id&&(int)$con->proveedor_id===(int)$c->proveedor_id,409,'Origen comercial incompatible.');
             abort_if(DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)->where('tipo_movimiento',1)->exists(),409,'Recepción también liberada directamente.');
             $this->comprobarTransito($d,$c,$k,$q,$cost);

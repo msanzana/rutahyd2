@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Devoluciones descuadradas V109G7B
+name: Ruta H&D - Devoluciones descuadradas V109G7B1
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   devoluciones:
-    name: V109G7B - Casos especiales de devolucion
+    name: V109G7B1 - Casos especiales corregidos
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -35,7 +35,8 @@ jobs:
 
     env:
       BACKEND_BASE: '2f13f60d9b2e98e4e1404bdd0f2dfa5461f6b6b3'
-      BACKEND_CANDIDATO: '27b94a9579b11ae3d793a0c4ada51ef697a232f6'
+      BACKEND_ANTERIOR: '27b94a9579b11ae3d793a0c4ada51ef697a232f6'
+      BACKEND_CANDIDATO: '0e78b2c5d266f1fb133cba2275d2abeb3892b824'
       APP_ENV: testing
       APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
       CACHE_STORE: array
@@ -62,7 +63,7 @@ jobs:
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
 
-      - name: Verificar candidato y delta
+      - name: Verificar candidato y correccion
         shell: bash
         run: |
           set -euo pipefail
@@ -71,6 +72,17 @@ jobs:
 
           git merge-base --is-ancestor \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO"
+
+          git merge-base --is-ancestor \
+            "$BACKEND_ANTERIOR" "$BACKEND_CANDIDATO"
+
+          test "$(git diff --name-only \
+            "$BACKEND_ANTERIOR" "$BACKEND_CANDIDATO")" \
+            = 'tests/devoluciones_descuadradas_v109g7b.php'
+
+          git diff --exit-code \
+            "$BACKEND_ANTERIOR" "$BACKEND_CANDIDATO" \
+            -- app config routes database .github
 
           printf '%s\n' \
             app/Http/Controllers/DevolucionesInventarioControlador.php \
@@ -85,16 +97,12 @@ jobs:
 
           diff -u /tmp/esperados.txt /tmp/cambios.txt
 
-          git diff --exit-code \
-            "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- config routes database .github
-
           while IFS= read -r archivo
           do
             php -l "$archivo"
           done < /tmp/esperados.txt
 
-          echo V109G7B_DELTA_OK
+          echo V109G7B1_DELTA_OK
 
       - name: Verificar aislamiento y restricciones
         shell: bash
@@ -111,7 +119,7 @@ jobs:
 
           php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
 
-          echo V109G7B_AISLAMIENTO_OK
+          echo V109G7B1_AISLAMIENTO_OK
 
       - name: Instalar dependencias
         run: |
@@ -147,21 +155,24 @@ jobs:
           set -euo pipefail
 
           printf '%s\n' \
-            'V109G7B_VALIDACION_COMPLETA_OK' \
+            'V109G7B1_VALIDACION_COMPLETA_OK' \
             'MariaDB aislada con datos sinteticos.' \
-            'Recepciones con faltantes.' \
-            'Recepciones con excedentes.' \
+            'Correccion exclusiva del archivo de pruebas.' \
+            'Restriccion chk_hd_rd_cant preservada.' \
+            'Rechazo SQL 23000/4025 acreditado.' \
+            'Deteccion de inconsistencias sin Kardex.' \
+            'Recepciones con faltantes y excedentes.' \
             'Recepciones con cero unidades aceptadas.' \
             'Cupos fisicos y documentales diferenciados.' \
             'Consolidaciones simples y multiples.' \
             'Solicitudes internas de regularizacion.' \
             'Cierre idempotente.' \
-            'Sin duplicar Kardex ni libro de compras.' \
+            'Kardex y libro de compras intactos.' \
             'CPP global considerando ambas bodegas.' \
-            'Deteccion y reversion de inconsistencias.' \
             'Sin envio real de correos.' \
             'V109G7A acreditado: 46586075468.' \
             'V109H3 acreditado: 46583236696.' \
+            'Fallo anterior: 46587729557.' \
             'Sin DDL ni publicacion productiva.' \
             'Guardas productivas cerradas.' \
             "Candidato: $BACKEND_CANDIDATO" \
@@ -172,7 +183,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g7b-devoluciones
+          name: rutahd-v109g7b1-devoluciones
           path: resultados/
           retention-days: 30
           if-no-files-found: warn

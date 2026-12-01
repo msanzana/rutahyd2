@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Validacion concurrente V109H2B
+name: Ruta H&D - Validacion concurrente V109H2C
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   concurrencia:
-    name: V109H2B - Compras e inventario
+    name: V109H2C - Consolidaciones concurrentes
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -24,7 +24,7 @@ jobs:
         env:
           MARIADB_ROOT_PASSWORD: temporal_ci_solamente
           MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109h2b_ci
+          MARIADB_DATABASE: rutahyd_v109h2c_ci
         ports:
           - 3306:3306
         options: >-
@@ -34,8 +34,8 @@ jobs:
           --health-retries=20
 
     env:
-      BACKEND_BASE: 'db8a427d90a56c042eb58e0d89f6e2e936602896'
-      BACKEND_CANDIDATO: '452ad8be6524eb26c4ee24913be70ad6250f91b8'
+      BACKEND_BASE: '452ad8be6524eb26c4ee24913be70ad6250f91b8'
+      BACKEND_CANDIDATO: '99a9ad35d91acf04c1d0aeabbc8d242828366082'
       APP_ENV: testing
       APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
       CACHE_STORE: array
@@ -45,7 +45,7 @@ jobs:
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: '3306'
-      DB_DATABASE: rutahyd_v109h2b_ci
+      DB_DATABASE: rutahyd_v109h2c_ci
       DB_USERNAME: root
       DB_PASSWORD: temporal_ci_solamente
 
@@ -74,15 +74,15 @@ jobs:
 
           test "$(git diff --name-only \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO")" \
-            = 'tests/compras_inventario_concurrencia_v109h2b.php'
+            = 'tests/consolidaciones_concurrencia_v109h2c.php'
 
           git diff --exit-code \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
             -- app config routes database .github
 
-          php -l tests/compras_inventario_concurrencia_v109h2b.php
+          php -l tests/consolidaciones_concurrencia_v109h2c.php
 
-          echo V109H2B_DELTA_OK
+          echo V109H2C_DELTA_OK
 
       - name: Verificar aislamiento y restricciones
         shell: bash
@@ -94,13 +94,13 @@ jobs:
           test "$DB_CONNECTION" = mysql
           test "$DB_HOST" = 127.0.0.1
           test "$DB_PORT" = 3306
-          test "$DB_DATABASE" = rutahyd_v109h2b_ci
+          test "$DB_DATABASE" = rutahyd_v109h2c_ci
 
           php -r 'if(!function_exists("pcntl_fork")||!function_exists("posix_kill"))exit(1);'
 
           php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
 
-          echo V109H2B_GUARDAS_OK
+          echo V109H2C_GUARDAS_OK
 
       - name: Instalar dependencias
         run: |
@@ -109,21 +109,23 @@ jobs:
             --prefer-dist \
             --no-progress
 
-      - name: Ejecutar concurrencia compras e inventario
+      - name: Ejecutar concurrencia de consolidaciones
         shell: bash
         run: |
           set -euo pipefail
 
           mkdir -p resultados
 
-          timeout 180s php \
-            tests/compras_inventario_concurrencia_v109h2b.php \
+          timeout 300s php \
+            tests/consolidaciones_concurrencia_v109h2c.php \
             2>&1 | tee resultados/concurrencia.log
 
           for marker in \
-            V109H2B_COMPRA_AJUSTE_OK \
-            V109H2B_COMPRA_DEVOLUCION_OK \
-            V109H2B_CONCURRENCIA_OK
+            V109H2C_CIERRE_UNICO_OK \
+            V109H2C_CONSOLIDACION_AJUSTE_OK \
+            V109H2C_CONSOLIDACION_DEVOLUCION_OK \
+            V109H2C_ROLLBACK_OK \
+            V109H2C_CONCURRENCIA_OK
           do
             grep -Fx "$marker" resultados/concurrencia.log
           done
@@ -134,15 +136,18 @@ jobs:
           set -euo pipefail
 
           printf '%s\n' \
-            'V109H2B_VALIDACION_OK' \
-            'Recepciones reales en MariaDB aislada.' \
-            'Concurrencia compras y ajustes generales.' \
-            'Concurrencia compras y devoluciones.' \
-            'Conciliacion de stock y CPP.' \
-            'Integridad del Kardex y libro de compras.' \
-            'Origen documental conservado.' \
+            'V109H2C_VALIDACION_OK' \
+            'MariaDB aislada con datos sinteticos.' \
+            'Cierre concurrente e idempotencia.' \
+            'Concurrencia consolidacion y ajuste.' \
+            'Concurrencia consolidacion y devolucion.' \
+            'Liberacion de transito sin duplicar fisico.' \
+            'Conciliacion de stock, CPP y ultimo costo.' \
+            'Integridad de Kardex y libro de compras.' \
+            'Rollback integral y reintento.' \
             'V109H1 acreditado: 46549540009.' \
             'V109H2 acreditado: 46575723628.' \
+            'V109H2B acreditado: 46577050192.' \
             'Sin repetir pruebas anteriores.' \
             'Configuraciones productivas intactas.' \
             'Sin DDL ni publicacion productiva.' \
@@ -154,7 +159,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109h2b-concurrencia
+          name: rutahd-v109h2c-concurrencia
           path: resultados/
           retention-days: 30
           if-no-files-found: warn

@@ -345,7 +345,25 @@ $read=fn()=>DB::transaction(fn()=>(new \App\Services\ReferenciaDevolucionCompra(
 check($read()['saldo_solicitable']==='0.00000000','Cupo agotado');
 corruptG7B(fn()=>DB::table('recepcion_diferencias')->where('recepcion_detalle_id',$zd)->update(['cantidad_diferencia'=>'1']),$read);
 corruptG7B(fn()=>DB::table('recepcion_diferencias')->where('recepcion_id',$b)->where('motivo','Cantidad física distinta del documento.')->delete(),$read);
-corruptG7B(fn()=>DB::table('recepcion_detalle')->where('id',$zd)->update(['cantidad_aceptada'=>'1']),$read);
+// La restricción SQL debe rechazar aceptadas > recibidas. No deshabilitar CHECK.
+$before=snapshotG7B();
+DB::beginTransaction();
+try{
+    try{
+        DB::table('recepcion_detalle')->where('id',$zd)->update(['cantidad_aceptada'=>'1']);
+        throw new RuntimeException('CHECK de cantidad no rechazó la alteración');
+    }catch(\Illuminate\Database\QueryException $e){
+        check(($e->errorInfo[0]??null)==='23000'&&(int)($e->errorInfo[1]??0)===4025
+            &&str_contains($e->getMessage(),'chk_hd_rd_cant'),'Restricción SQL esperada');
+    }
+}finally{DB::rollBack();}
+check(snapshotG7B()===$before,'Restricción SQL sin cambios');
+// Corrupción compatible con el CHECK pero sin entrada de tránsito real.
+corruptG7B(function()use($zd){
+    DB::table('recepcion_detalle')->where('id',$zd)->update(['cantidad_recibida'=>'1','cantidad_aceptada'=>'1']);
+    DB::table('recepcion_diferencias')->where('recepcion_detalle_id',$zd)
+        ->where('motivo','Cantidad física distinta del documento.')->update(['cantidad_contada'=>'1','cantidad_diferencia'=>'1']);
+},$read);
 echo "V109G7B_GUARDAS_OK\n";
 // Consolidación de una sola línea con excedente: misma restricción.
 orderCI(5,'2','800');$single=discrepancyG7B($c,$payload,5,'G7B-UNICA',1,2);

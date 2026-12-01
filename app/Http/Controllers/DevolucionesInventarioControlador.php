@@ -99,7 +99,8 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
             $b=DB::table('bodegas')->where('id',$x['bodega_id'])->where('activo',1)->first(['nombre']);
             abort_unless($p&&$b,409,'Producto o bodega no disponible.');
             return ['id'=>$kid,'producto_id'=>$x['producto_id'],'bodega_id'=>$x['bodega_id'],'sku'=>$p->sku,'producto'=>$p->nombre,'bodega'=>$b->nombre,
-                'folio'=>$x['folio'],'cantidad_original'=>$x['cantidad_original'],'saldo_solicitable'=>$x['saldo_solicitable'],'solo_lectura'=>true];
+                'folio'=>$x['folio'],'cantidad_original'=>$x['cantidad_original'],'cupo_documental'=>$x['cantidad_original'],
+                'cantidad_fisica_origen'=>$x['cantidad_fisica_origen']??$x['cantidad_original'],'saldo_solicitable'=>$x['saldo_solicitable'],'solo_lectura'=>true];
         },3))->header('Cache-Control','private, no-store');
     }
     private function referencia(int $kid,int $sid,int $code,?int $propia): array {

@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Habilitacion proveedor V109G9
+name: Ruta H&D - Transito y control documental V109G10
 
 on:
   workflow_dispatch:
@@ -12,23 +12,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  habilitacion:
-    name: V109G9 - Contrato de habilitacion 602
+  devoluciones:
+    name: V109G10 - CPP y transito valorizado
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
+          MARIADB_ROOT_HOST: '%'
+          MARIADB_DATABASE: rutahyd_v109g10_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
 
     env:
       BACKEND_BASE: '1a0b28a972c09bf5f18d27e3cf045ea2d30abf4a'
-      BACKEND_CANDIDATO: '51e49ef4d4f543a59b8e13bdce827b7925d4a912'
+      BACKEND_CANDIDATO: 'a1035a727a369d482d5c77a791893e75239bf725'
       APP_ENV: testing
       APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
       CACHE_STORE: array
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
       MAIL_MAILER: log
-      DB_CONNECTION: sqlite
-      DB_DATABASE: ':memory:'
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: rutahyd_v109g10_ci
+      DB_USERNAME: root
+      DB_PASSWORD: temporal_ci_solamente
 
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +60,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
-          extensions: mbstring, fileinfo, pdo_sqlite, sqlite3, iconv
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
 
       - name: Verificar candidato y alcance
         shell: bash
@@ -54,8 +73,10 @@ jobs:
             "$BACKEND_BASE" "$BACKEND_CANDIDATO"
 
           printf '%s\n' \
-            config/devoluciones.php \
-            tests/devoluciones_habilitacion_v109g9.php \
+            app/Http/Controllers/DevolucionesInventarioControlador.php \
+            app/Services/LectorBaseValorizadaInventario.php \
+            app/Services/ReferenciaDevolucionCompra.php \
+            tests/devoluciones_transito_documental_v109g10.php \
             | sort > /tmp/esperados.txt
 
           git diff --name-only \
@@ -66,27 +87,32 @@ jobs:
 
           git diff --exit-code \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- app routes database .github
+            -- config routes database .github \
+            app/Services/ContextoCompras.php
 
-          php -l config/devoluciones.php
+          while IFS= read -r archivo
+          do
+            php -l "$archivo"
+          done < /tmp/esperados.txt
 
-          php -l \
-            tests/devoluciones_habilitacion_v109g9.php
+          echo V109G10_DELTA_OK
 
-          echo V109G9_DELTA_OK
-
-      - name: Verificar aislamiento
+      - name: Verificar aislamiento y guardas
         shell: bash
         run: |
           set -euo pipefail
 
           test ! -f .env
           test "$APP_ENV" = testing
-          test "$DB_CONNECTION" = sqlite
-          test "$DB_DATABASE" = ':memory:'
+          test "$DB_CONNECTION" = mysql
+          test "$DB_HOST" = 127.0.0.1
+          test "$DB_PORT" = 3306
+          test "$DB_DATABASE" = rutahyd_v109g10_ci
           test "$MAIL_MAILER" = log
 
-          echo V109G9_AISLAMIENTO_OK
+          php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
+
+          echo V109G10_AISLAMIENTO_OK
 
       - name: Instalar dependencias
         run: |
@@ -95,45 +121,50 @@ jobs:
             --prefer-dist \
             --no-progress
 
-      - name: Validar habilitacion exclusiva del motivo 602
+      - name: Validar devolucion con transito valorizado
         shell: bash
         run: |
           set -euo pipefail
 
           mkdir -p resultados
 
-          timeout 120s php \
-            tests/devoluciones_habilitacion_v109g9.php \
-            2>&1 | tee resultados/habilitacion.log
+          timeout 300s php \
+            tests/devoluciones_transito_documental_v109g10.php \
+            2>&1 | tee resultados/devoluciones.log
 
           for marker in \
-            V109G9_RUTAS_JWT_OK \
-            V109G9_PERMISOS_OK \
-            V109G9_GUARDAS_OK \
-            V109G9_VALIDACION_OK
+            V109G10_DOCUMENTO_OK \
+            V109G10_BASE_OK \
+            V109G10_GUARDAS_OK \
+            V109G10_PERSISTENCIA_OK \
+            V109G10_VALIDACION_OK
           do
-            grep -Fx "$marker" resultados/habilitacion.log
+            grep -Fx "$marker" resultados/devoluciones.log
           done
 
-      - name: Registrar cierre de validacion
+      - name: Registrar cierre
         shell: bash
         run: |
           set -euo pipefail
 
           printf '%s\n' \
-            'V109G9_VALIDACION_COMPLETA_OK' \
-            'Configuracion candidata de habilitacion 602.' \
-            'Documento interno de devolucion ID 11.' \
-            'Contrato de devolucion al proveedor.' \
-            'CPP residual empresarial.' \
-            'Once rutas protegidas por JWT.' \
-            'Permisos de lectura y escritura diferenciados.' \
-            'Otros motivos y flujos mixtos cerrados.' \
-            'Guardas de seguridad verificadas.' \
-            'SQLite en memoria exclusivamente.' \
-            'V109G8 publicado: 46774284777.' \
-            'Pendiente autorizacion y publicacion productiva.' \
-            'Sin DDL ni escrituras productivas.' \
+            'V109G10_VALIDACION_COMPLETA_OK' \
+            'Control documental de recepcion directa.' \
+            'Cantidad y costo de factura acreditados.' \
+            'CPP global incluye transito interno acreditado.' \
+            'Transito de compra no valorizado excluido.' \
+            'Base inicial 8 unidades, CPP 500.' \
+            'Devolucion 2 unidades a costo original 400.' \
+            'Base residual 6 unidades.' \
+            'CPP residual 533.33333333.' \
+            'Ultimo costo de compra preservado.' \
+            'Kardex de traspasos y compras intactos.' \
+            'Libro de compras original intacto.' \
+            'Referencias revertidas o inconsistentes bloqueadas.' \
+            'Dos bodegas de una sucursal.' \
+            'Evidencia de traspaso sintetica en CI.' \
+            'Sin activacion G9 ni escrituras productivas.' \
+            'Sin DDL productivos.' \
             "Candidato: $BACKEND_CANDIDATO" \
             > resultados/ESTADO.txt
 
@@ -142,7 +173,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g9-habilitacion
+          name: rutahd-v109g10-devoluciones
           path: resultados/
           retention-days: 30
           if-no-files-found: warn

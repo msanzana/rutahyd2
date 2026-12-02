@@ -68,6 +68,7 @@ final class ConsolidacionesControlador
     private function aggregate(array $rows): array {
         $groups=[];$keys=['cantidad_documentada','cantidad_recibida','cantidad_aceptada','cantidad_rechazada','descuento','monto_neto','monto_exento','monto_iva','total'];
         foreach($rows as $d){
+            (new \App\Services\UnidadComercialCompra())->acreditar($d);
             $k=(int)$d['producto_id'].':'.(int)$d['detalle_orden_compra_id'];
             if(!isset($groups[$k])){
                 $g=['producto_id'=>$d['producto_id'],'detalle_orden_compra_id'=>$d['detalle_orden_compra_id'],'sku'=>$d['sku'],'nombre'=>$d['nombre'],'valor'=>BigDecimal::zero()];
@@ -88,8 +89,8 @@ final class ConsolidacionesControlador
         $diff=DB::table('recepcion_diferencias')->whereIn('recepcion_id',$ids)->orderBy('id')->get();
         $agg=$this->aggregate($lines);$sum=[];
         foreach($agg as $l){$k=(int)$l['detalle_orden_compra_id'];$sum[$k]=($sum[$k]??BigDecimal::zero())->plus($l['cantidad_aceptada']);}
-        $remaining=[];$orderLines=DB::table('detalles_ordenes_compra as d')->join('productos as p','p.id','=','d.producto_id')->where('d.orden_compra_id',$o->id)->orderBy('d.id')->get(['d.id','d.producto_id','d.cantidad','p.sku','p.nombre']);
-        foreach($orderLines as $l){$q=$sum[(int)$l->id]??BigDecimal::zero();$delta=$this->decimal($l->cantidad)->minus($q);if(!$delta->isZero())$remaining[]=['sku'=>$l->sku,'nombre'=>$l->nombre,'cantidad_oc'=>$l->cantidad,'cantidad_aceptada'=>(string)$q,'diferencia'=>(string)$delta];}
+        $remaining=[];$orderLines=DB::table('detalles_ordenes_compra as d')->join('productos as p','p.id','=','d.producto_id')->where('d.orden_compra_id',$o->id)->orderBy('d.id')->get(['d.*','p.sku','p.nombre']);
+        foreach($orderLines as $l){(new \App\Services\UnidadComercialCompra())->acreditar($l,true);$q=$sum[(int)$l->id]??BigDecimal::zero();$delta=$this->decimal($l->cantidad)->minus($q);if(!$delta->isZero())$remaining[]=['sku'=>$l->sku,'nombre'=>$l->nombre,'cantidad_oc'=>$l->cantidad,'cantidad_aceptada'=>(string)$q,'diferencia'=>(string)$delta];}
         $others=array_values(array_filter($all,fn($x)=>!in_array((int)$x['id'],$ids,true)));
         $block=[];
         if(!$ids||!$lines)$block[]='Seleccione recepciones confirmadas.';

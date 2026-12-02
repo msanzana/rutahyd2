@@ -14,10 +14,15 @@ final class LectorBaseValorizadaInventario
         abort_unless(DB::transactionLevel()>0&&$pid>0,500,'Valorización global sin transacción.');
         abort_unless(DB::table('productos')->where('id',$pid)->lockForUpdate()->first(),409,'Producto inexistente.');
         $stocks=DB::table('stock')->where('producto_id',$pid)->orderBy('bodega_id')->lockForUpdate()->get();
-        return ['saldos'=>$stocks,'base'=>$this->leer($pid,$stocks)];
+        return ['saldos'=>$stocks,'base'=>$this->leer($pid,$stocks,true)];
     }
 
-    public function leer(int $pid,iterable $stocks): array {
+    private function vigente(object $k): void {
+        abort_unless($k->movimiento_reversado_id===null&&is_string($k->token_idempotencia)&&trim($k->token_idempotencia)!==''
+            &&!DB::table('kardex')->where('movimiento_reversado_id',$k->id)->lockForUpdate()->exists(),409,'Tránsito interno revertido o sin identidad.');
+    }
+
+    public function leer(int $pid,iterable $stocks,bool $vigenciaEstricta=false): array {
         abort_unless(DB::transactionLevel()>0,500,'Valorización sin transacción.');
         // Todos los escritores de inventario deben bloquear el producto antes de modificar saldos.
         abort_unless(DB::table('productos')->where('id',$pid)->lockForUpdate()->first(),409,'Producto inexistente.');
@@ -41,6 +46,7 @@ final class LectorBaseValorizadaInventario
                 abort_unless($matches->count()===1&&$d->kardex_id&&BigDecimal::of((string)$d->cantidad)->isEqualTo($q)&&BigDecimal::of((string)$d->costo_unitario_snapshot)->isEqualTo($cpp),409,'Detalle de despacho sin respaldo contable.');
                 $k=DB::table('kardex')->where('id',$d->kardex_id)->lockForUpdate()->first();
                 abort_unless($k&&(int)$k->producto_id===$pid&&(int)$k->bodega_id===(int)$bid&&(int)$k->sucursal_id===(int)$sid&&$k->origen_tipo==='AJUSTE_INVENTARIO'&&(int)$k->origen_detalle_id===(int)$d->id&&$k->operacion_codigo==='TRASPASO_DESPACHO'&&(int)$k->tipo_movimiento===($dest?3:2)&&BigDecimal::of((string)$k->cantidad_documento)->isEqualTo($q)&&BigDecimal::of((string)$k->costo_unitario_neto)->isEqualTo($cpp),409,'Kardex de despacho no acreditado.');
+                if($vigenciaEstricta)$this->vigente($k);
                 $da=$dest?BigDecimal::zero():$q->negated();$dt=$dest?$q:BigDecimal::zero();$df=$dest?$q:$q->negated();
                 foreach(['disponible'=>[$da,'cantidad_anterior','cantidad_actual'],'transito'=>[$dt,'transito_anterior','transito_actual'],'comprometido'=>[BigDecimal::zero(),'comprometido_anterior','comprometido_actual'],'fisico'=>[$df,'fisico_anterior','fisico_actual']] as $field=>[$delta,$before,$after]){
                     $key='delta_'.$field;
@@ -54,6 +60,7 @@ final class LectorBaseValorizadaInventario
             foreach($receipts as $d){
                 $n=BigDecimal::of((string)$d->cantidad);$k=DB::table('kardex')->where('id',$d->kardex_id)->lockForUpdate()->first();
                 abort_unless($n->isPositive()&&(int)$d->bodega_id===(int)$l->bodega_destino_id&&$k&&(int)$k->producto_id===$pid&&(int)$k->sucursal_id===(int)$l->sucursal_destino_id&&(int)$k->bodega_id===(int)$l->bodega_destino_id&&$k->origen_tipo==='AJUSTE_INVENTARIO'&&(int)$k->origen_detalle_id===(int)$d->id&&$k->operacion_codigo==='TRASPASO_RECEPCION'&&BigDecimal::of((string)$k->cantidad_documento)->isEqualTo($n),409,'Recepción de traspaso no acreditada.');
+                if($vigenciaEstricta)$this->vigente($k);
                 foreach(['disponible'=>[$n,'cantidad_anterior','cantidad_actual'],'transito'=>[$n->negated(),'transito_anterior','transito_actual'],'comprometido'=>[BigDecimal::zero(),'comprometido_anterior','comprometido_actual'],'fisico'=>[BigDecimal::zero(),'fisico_anterior','fisico_actual']] as $field=>[$delta,$before,$after]){
                     $key='delta_'.$field;abort_unless(BigDecimal::of((string)$d->$key)->isEqualTo($delta)&&BigDecimal::of((string)$k->$after)->minus((string)$k->$before)->isEqualTo($delta),409,'Variación de recepción no acreditada.');
                 }

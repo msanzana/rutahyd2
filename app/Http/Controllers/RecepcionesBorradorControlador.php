@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use Brick\Math\BigDecimal;
+use App\Services\UnidadComercialCompra;
 use Brick\Math\RoundingMode;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -84,6 +85,7 @@ final class RecepcionesBorradorControlador
           'detalles.*.cantidad_recibida'=>['required','regex:/^(?:0|[1-9]\d{0,5})(?:\.\d{1,3})?$/D'],
           'detalles.*.costo_unitario_neto'=>['required','regex:/^(?:0|[1-9]\d{0,6})(?:\.\d{1,4})?$/D'],
           'detalles.*.confirmar_cero'=>'required|boolean',
+          'detalles.*.unidad_comercial'=>'sometimes|nullable|array',
         ]);
     }
     public function ver(Request $request,int $id)
@@ -94,6 +96,7 @@ final class RecepcionesBorradorControlador
         abort_unless($r,404,'Recepción no encontrada.');
         $this->referencias($r,(int)$r->sucursal_id);
         $details=DB::table('recepcion_detalle')->where('recepcion_id',$id)->orderBy('numero_linea')->get();
+        foreach($details as $d)(new UnidadComercialCompra())->acreditar($d);
         $diff=DB::table('recepcion_diferencias')->where('recepcion_id',$id)->orderBy('id')->get();
         $eligible=$r->estado==='RECEPCIONADA'&&$r->stock_aplicado&&$r->token_confirmacion&&$diff->isEmpty()&&$this->directa($r,$details,'cantidad_aceptada');
         $solicitudes=DB::table('solicitudes_regularizacion as s')
@@ -126,8 +129,9 @@ final class RecepcionesBorradorControlador
           ->where('rr.id','<>',$id)->whereIn('e.codigo',['RECEPCIONADA','DESCUADRADA','FINALIZADA'])
           ->selectRaw('d.detalle_orden_compra_id, SUM(d.cantidad_aceptada) as cantidad')->groupBy('d.detalle_orden_compra_id')
           ->get()->keyBy('detalle_orden_compra_id');
-        $remaining=[];foreach($ocLines as $o){$remaining[(int)$o->id]=BigDecimal::of((string)$o->cantidad)->minus((string)($prev->get($o->id)->cantidad??'0'));}
+        $remaining=[];foreach($ocLines as $o){(new UnidadComercialCompra())->acreditar($o,true);$remaining[(int)$o->id]=BigDecimal::of((string)$o->cantidad)->minus((string)($prev->get($o->id)->cantidad??'0'));}
         foreach($lines as $d){
+            (new UnidadComercialCompra())->acreditar($d);
             $qd=BigDecimal::of((string)$d->cantidad_documentada);$qr=BigDecimal::of((string)$d->cantidad_recibida);
             $delta=$qr->minus($qd);
             $ocPending=$remaining[(int)$d->detalle_orden_compra_id]??null;
@@ -194,7 +198,7 @@ final class RecepcionesBorradorControlador
     {
         $groups=[];$audit=[];$mov=0;
         foreach($lines as $line){
-            $d=(array)$line;$pid=(int)$d['producto_id'];$p=$products->get($pid);
+            $d=(array)$line;(new UnidadComercialCompra())->acreditar($d);$pid=(int)$d['producto_id'];$p=$products->get($pid);
             $q=BigDecimal::of((string)$d['cantidad_recibida']);$cost=BigDecimal::of((string)$d['costo_unitario_neto']);
             abort_unless($p&&$p->activo&&$d['presentacion_id']===null&&BigDecimal::of((string)$d['unidades_por_presentacion_snapshot'])->isEqualTo('1')&&!$q->isNegative()&&!$cost->isNegative(),409,'Línea de recepción directa inconsistente.');
             if($q->isZero())continue;
@@ -345,6 +349,7 @@ final class RecepcionesBorradorControlador
             abort_if(DB::table('saldos_inventario as si')->join('presentaciones_productos as pp','pp.id','=','si.presentacion_id')->whereIn('pp.producto_id',$ids)->where('si.cantidad','<>',0)->exists(),409,'Hay existencias en el inventario anterior. Se requiere conciliación antes de confirmar.');
             $movimientos=0;
             foreach($lines as $d){
+                (new UnidadComercialCompra())->acreditar($d);
                 $p=$products->get($d['producto_id']);
                 abort_unless($p->activo,409,'Hay productos inactivos.');
                 abort_unless($d['presentacion_id']===null&&BigDecimal::of((string)$d['unidades_por_presentacion_snapshot'])->isEqualTo('1'),409,'La recepción requiere conversión de presentación; revise las unidades.');
@@ -471,18 +476,23 @@ final class RecepcionesBorradorControlador
                 $iva=$isExempt?0:$this->iva($net);$total=$net+$ex+$iva+$other;
                 $ocLines=DB::table('detalles_ordenes_compra as d')->join('productos as p','p.id','=','d.producto_id')
                   ->leftJoin('condiciones_tributarias as ct','ct.id','=','p.condicion_tributaria_id')
-                  ->where('d.orden_compra_id',$oc->id)->select('d.id','d.producto_id','p.nombre','ct.codigo as tributo')->lockForUpdate()->get()->keyBy('id');
+                  ->where('d.orden_compra_id',$oc->id)->select('d.*','p.nombre','ct.codigo as tributo')->lockForUpdate()->get()->keyBy('id');
                 $lines=[];$seen=[];
                 foreach($v['detalles'] as $i=>$line){
                     $lineId=(int)$line['detalle_orden_compra_id'];$o=$ocLines->get($lineId);
                     if(!$o)$this->error('detalles','Hay productos que no pertenecen a la orden seleccionada.');
                     $qd=(string)$line['cantidad_documentada'];$qr=(string)$line['cantidad_recibida'];$cost=(string)$line['costo_unitario_neto'];
+                    $units=new UnidadComercialCompra();$units->acreditar($o,true);
+                    $previous=$old->get($lineId);$snapshot=[];
+                    if($previous)$units->acreditar($previous);
+                    if(isset($line['unidad_comercial']))$snapshot=$units->capturar((int)$o->producto_id,$line['unidad_comercial'],$qd,$qr,$cost,false,(bool)$line['confirmar_cero'],$previous&&isset($previous->presentacion_compra_id)?$previous:$o);
+                    else abort_if($previous&&isset($previous->presentacion_compra_id),409,'La recepción tiene una presentación histórica. No puede perderse al editar.');
                     if($this->escala($qd,3)===0)$this->error('detalles','Cada línea incluida debe tener cantidad documentada mayor que cero.');
                     if($this->escala($cost,4)===0&&!$line['confirmar_cero'])$this->error('detalles','Confirme expresamente el costo cero.');
                     if(!$isExempt&&!in_array($o->tributo,['AFECTO','EXENTO'],true))$this->error('detalles','Un producto no tiene condición tributaria definida.');
                     $exLine=$isExempt||$o->tributo==='EXENTO';$docMoney=$this->importe($qd,$cost);$recMoney=$this->importe($qr,$cost);
                     $seen[$lineId]=true;
-                    $lines[]=[$o,$lineId,$qd,$qr,$cost,$exLine,$docMoney,$recMoney];
+                    $lines[]=[$o,$lineId,$qd,$qr,$cost,$exLine,$docMoney,$recMoney,$snapshot];
                 }
                 foreach($old as $lineId=>$existing)if(!isset($seen[(int)$lineId]))$this->error('detalles','Las líneas guardadas no se eliminan. Corrija sus cantidades y costos.');
                 $header=['sucursal_id'=>$branch,'proveedor_id'=>$prov->id,'documento_id'=>$doc->id,'folio'=>$folio,'orden_compra_id'=>$oc->id,
@@ -502,7 +512,7 @@ final class RecepcionesBorradorControlador
                     DB::table('recepciones')->where('id',$rid)->update(['numero_interno'=>$numero]);
                 }
                 $next=(int)($old->max('numero_linea')??0);
-                foreach($lines as [$o,$lineId,$qd,$qr,$cost,$exLine,$docMoney,$recMoney]){
+                foreach($lines as [$o,$lineId,$qd,$qr,$cost,$exLine,$docMoney,$recMoney,$snapshot]){
                     $prev=$old->get($lineId);$num=$prev?(int)$prev->numero_linea:++$next;
                     $tax=$exLine?0:$this->iva($docMoney);
                     $cd=['compra_id'=>$compra,'numero_linea'=>$num,'producto_id'=>$o->producto_id,'descripcion'=>$o->nombre,
@@ -515,7 +525,7 @@ final class RecepcionesBorradorControlador
                       'detalle_orden_compra_id'=>$lineId,'cantidad_documentada'=>$qd,'cantidad_recibida'=>$qr,
                       // Distribución provisional del conteo: no implica cierre ni aplicación de stock.
                       'cantidad_aceptada'=>$qr,'cantidad_rechazada'=>0,'costo_unitario_neto'=>$cost,
-                      'monto_neto'=>$exLine?0:$recMoney,'monto_exento'=>$exLine?$recMoney:0,'monto_iva'=>$taxRec,'total'=>$recMoney+$taxRec];
+                      'monto_neto'=>$exLine?0:$recMoney,'monto_exento'=>$exLine?$recMoney:0,'monto_iva'=>$taxRec,'total'=>$recMoney+$taxRec]+$snapshot;
                     if($prev)DB::table('recepcion_detalle')->where('id',$prev->id)->update($rd);
                     else DB::table('recepcion_detalle')->insert($rd);
                 }

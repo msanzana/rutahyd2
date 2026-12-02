@@ -43,6 +43,10 @@ final class PdfRecepcionCompra
             foreach($rows as $d){
                 $this->line($lines,$d->numero_linea.'. '.$d->sku.' | '.$d->nombre);
                 $this->line($lines,'Documentada: '.$d->cantidad_documentada.' | Recibida: '.$d->cantidad_recibida.' | Aceptada: '.$d->cantidad_aceptada.' | Rechazada: '.$d->cantidad_rechazada);
+                if($kind==='recepcion'&&($commercial=(new UnidadComercialCompra())->acreditar($d))){
+                    $this->line($lines,'Presentación comercial: '.$d->nombre_presentacion_compra_snapshot.' x '.$commercial['factor'].' unidades base.');
+                    $this->line($lines,'Cantidad comercial documentada: '.$commercial['cantidad_documentada_comercial'].' | Recibida: '.$commercial['cantidad_recibida_comercial'].' | Costo comercial: '.$commercial['costo_comercial']);
+                }
                 $this->line($lines,'Costo neto: '.$this->val($kind==='recepcion'?$d->costo_unitario_neto:$d->costo_unitario_neto_ponderado).' | Neto: '.$d->monto_neto.' | Exento: '.$d->monto_exento.' | IVA: '.$d->monto_iva.' | Total: '.$d->total);
                 $lines[]='';
             }

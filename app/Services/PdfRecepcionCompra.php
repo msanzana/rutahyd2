@@ -111,6 +111,18 @@ final class PdfRecepcionCompra
                 ['IVA',$this->numero($r->total_iva),'Otros impuestos',$this->numero($r->otros_impuestos),'TOTAL',$this->numero($r->total)]
               ],[]],
         ];
+        $commercialRows=[];
+        foreach($rows as $d)if($n=(new UnidadComercialCompra())->acreditar($d)){
+            $commercialRows[]=[(string)$d->numero_linea,$this->val($d->sku),$d->nombre_presentacion_compra_snapshot,
+                $this->numero($n['factor']),$this->numero($n['cantidad_documentada_comercial']),
+                $this->numero($n['cantidad_recibida_comercial']),$this->numero($n['costo_comercial'])];
+        }
+        if($commercialRows){
+            $sections[1][0]='DETALLE DE PRODUCTOS · UNIDADES BASE Y MONTOS (CLP)';
+            array_splice($sections,2,0,[['PRESENTACIONES COMERCIALES DEL DOCUMENTO',
+                ['N°','SKU','Presentación','Factor base','Cant. doc.','Cant. recib.','Costo presentación'],
+                [35,90,236,100,100,100,125],[0,3,4,5,6],$commercialRows,[]]]);
+        }
         // Los campos de identificación no son numéricos: conservar alineación izquierda.
         $sections[0][3]=[];
         if($r->observaciones)$sections[]=['OBSERVACIONES',['Observación'],[786],[],[[$this->val($r->observaciones)]],[]];

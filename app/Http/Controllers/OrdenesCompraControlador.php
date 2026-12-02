@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 
 use App\Services\PdfOrdenCompra;
 use App\Services\ContextoCompras;
+use App\Services\UnidadComercialCompra;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -63,9 +64,9 @@ final class OrdenesCompraControlador extends Controller
             ->join('productos as p','p.id','=','d.producto_id')
             ->where('d.orden_compra_id',$id)
             ->orderBy('d.id')
-            ->get(['d.id','d.producto_id','p.sku','p.nombre','d.cantidad',
-                'd.costo_unitario_neto','d.subtotal_neto'])
+            ->get(['d.*','p.sku','p.nombre'])
             ->map(fn($d)=>(array)$d)->all();
+        foreach($data['detalles'] as $d)(new UnidadComercialCompra())->acreditar($d,true);
         return $data;
     }
 
@@ -180,10 +181,11 @@ final class OrdenesCompraControlador extends Controller
             'detalles.*.producto_id'=>['required','integer','min:1','distinct'],
             'detalles.*.cantidad'=>['required','regex:/^(?:[1-9]\d{0,5}|0)(?:\.\d{1,3})?$/'],
             'detalles.*.costo_unitario_neto'=>['required','regex:/^(?:0|[1-9]\d{0,6})(?:\.\d{1,4})?$/'],
+            'detalles.*.unidad_comercial'=>['sometimes','nullable','array'],
         ])->after(function($validator) use ($request): void {
             foreach((array)$request->input('detalles',[]) as $i=>$row){
                 if(!is_array($row)||array_diff(array_keys($row),
-                    ['producto_id','cantidad','costo_unitario_neto']))
+                    ['producto_id','cantidad','costo_unitario_neto','unidad_comercial']))
                     $validator->errors()->add('detalles.'.$i,'El detalle contiene campos no autorizados.');
                 if(is_array($row)&&isset($row['cantidad'])&&(float)$row['cantidad']<=0)
                     $validator->errors()->add('detalles.'.$i.'.cantidad','Cantidad debe ser positiva.');
@@ -221,7 +223,7 @@ final class OrdenesCompraControlador extends Controller
         return $cents;
     }
 
-    private function prepararLineas(int $proveedorId,array $items): array
+    private function prepararLineas(int $proveedorId,array $items,array $historicos=[]): array
     {
         $rows=[];$subtotal=0;$impuestos=0;
         foreach($items as $linea){
@@ -239,6 +241,10 @@ final class OrdenesCompraControlador extends Controller
             ]);
             $cantidad=(string)$linea['cantidad'];
             $costo=(string)$linea['costo_unitario_neto'];
+            $snapshot=[];$prev=$historicos[$id]??null;
+            if($prev)(new UnidadComercialCompra())->acreditar($prev,true);
+            if(isset($linea['unidad_comercial']))$snapshot=(new UnidadComercialCompra())->capturar($id,$linea['unidad_comercial'],$cantidad,'0',$costo,true,false,$prev);
+            else abort_if($prev&&(int)($prev->presentacion_compra_id??0)>0,409,'La línea tiene una presentación histórica. No puede perderse al editar.');
             $importe=DB::selectOne(
                 'SELECT CAST(ROUND(CAST(? AS DECIMAL(15,3)) * CAST(? AS DECIMAL(15,4)),2) AS CHAR) AS neto',
                 [$cantidad,$costo]
@@ -253,7 +259,7 @@ final class OrdenesCompraControlador extends Controller
                 'producto_id'=>$id,'cantidad'=>$cantidad,
                 'costo_unitario_neto'=>$costo,
                 'subtotal_neto'=>number_format($cents/100,2,'.',''),
-            ];
+            ]+$snapshot;
         }
         abort_if($subtotal+$impuestos>999999999999,422,'El total supera el máximo permitido');
         return [$rows,[
@@ -283,14 +289,16 @@ final class OrdenesCompraControlador extends Controller
         $orderId=DB::transaction(function()use($data,$id,$new,$request): int {
             $contexto=new ContextoCompras();
             $s=$contexto->resolver($request,true);
+            $historicos=[];
             if($id!==null){
                 $actual=DB::table('ordenes_compra')->where('id',$id)->where('sucursal_id',$s->id)->lockForUpdate()->first();
                 abort_unless($actual,404,'Orden no encontrada');
                 abort_unless((int)$actual->estado_id===$this->estado('ACTIVA'),409,
                     'Solo se permite editar órdenes activas');
                 abort_if(DB::table('recepciones')->where('orden_compra_id',$id)->exists(),409,'La orden tiene historial de recepción; no se pueden sustituir sus líneas.');
+                foreach(DB::table('detalles_ordenes_compra')->where('orden_compra_id',$id)->lockForUpdate()->get() as $previous)$historicos[(int)$previous->producto_id]=$previous;
             }
-            [$detalles,$totales]=$this->prepararLineas((int)$data['proveedor_id'],$data['detalles']);
+            [$detalles,$totales]=$this->prepararLineas((int)$data['proveedor_id'],$data['detalles'],$historicos);
             $base=array_merge([
                 'proveedor_id'=>(int)$data['proveedor_id'],
                 'solicitada_en'=>$data['solicitada_en'].' 00:00:00',

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use App\Services\GestionListasPrecios;
+use App\Services\ImpuestosProducto;
 
 /**
  * CRUD productivo: producto + clasificación + presentación de venta.
@@ -251,8 +252,9 @@ final class ProductoComercialControlador extends Controller
                 ->selectRaw('COUNT(*) as cantidad')->whereIn('producto_id',$ids)
                 ->groupBy('producto_id')->pluck('cantidad','producto_id');
         }
+        $impuestos=(new ImpuestosProducto())->porProductos($ids);
         $paginado->getCollection()->transform(function(object $p)use(
-            $presentaciones,$catalogNames,$precios,$barcodes,$fotos,$fotosDisponibles
+            $presentaciones,$catalogNames,$precios,$barcodes,$fotos,$fotosDisponibles,$impuestos
         ){
             $presentacion=$presentaciones->get($p->id)?->first();
             $data=$this->resultado($p,$presentacion);
@@ -264,12 +266,15 @@ final class ProductoComercialControlador extends Controller
             $data['clasificacionNombres']=$names;
             $data['precios']=$precios->get($p->id,collect())->values()->all();
             $data['codigosVenta']=$barcodes->get($p->id,collect())->values()->all();
+            if(ImpuestosProducto::habilitado())$data['impuestos']=$impuestos->get($p->id,collect())->values()->all();
             $data['cantidadFotos']=(int)$fotos->get($p->id,0);
             $data['galeriaDisponible']=$fotosDisponibles;
             return $data;
         });
         $respuesta=$paginado->toArray();
         $respuesta['filtros_aplicados']=true;
+        $respuesta['impuestosConfigurables']=ImpuestosProducto::habilitado();
+        if(ImpuestosProducto::habilitado())$respuesta['catalogoImpuestos']=(new ImpuestosProducto())->catalogo();
         return response()->json($respuesta);
     }
 
@@ -360,6 +365,12 @@ final class ProductoComercialControlador extends Controller
                 ? null : DB::table($config[0])->where('id',$valor)->value('nombre');
         }
         $data['totalPresentaciones']=$presentaciones->count();
+        $data['impuestosConfigurables']=ImpuestosProducto::habilitado();
+        if(ImpuestosProducto::habilitado()){
+            $taxes=new ImpuestosProducto();
+            $data['impuestos']=$taxes->porProductos([$id])->get($id,collect())->values()->all();
+            $data['catalogoImpuestos']=$taxes->catalogo();
+        }
         $data['codigosVenta']=$this->codigosVenta($id);
         $minimo=DB::table('lineas')->where('id',$producto->linea_id)
             ->value('minimo_margen_precio_venta');
@@ -401,6 +412,8 @@ final class ProductoComercialControlador extends Controller
             'precios.*.precioVenta'=>['sometimes','nullable','numeric','min:0','max:99999999999'],
             'precios.*.margenPorcentaje'=>['sometimes','nullable','numeric','min:0','max:999999'],
             'precios.*.activo'=>['sometimes','boolean'],
+            'impuestoIds'=>['sometimes','array','max:50'],
+            'impuestoIds.*'=>['required','integer','min:1','distinct'],
             'codigosVenta'=>['sometimes','array','max:100'],
             'codigosVenta.*.id'=>['sometimes','nullable','integer','min:1'],
             'codigosVenta.*.tipoCodigoBarraId'=>['required','integer','min:1'],
@@ -506,6 +519,9 @@ final class ProductoComercialControlador extends Controller
                 $presentaciones=DB::table('presentaciones_productos')->where('producto_id',$id)->count();
                 abort_if($presentaciones>0,422,'Edita también la presentación al cambiar clasificación tributaria');
             }
+            if(array_key_exists('impuestoIds',$datos)){
+                (new ImpuestosProducto())->sincronizar($id,$datos['impuestoIds']);
+            }
             if(array_key_exists('codigosVenta',$datos)){
                 $this->sincronizarCodigosVenta($id,$datos['codigosVenta']);
             }
@@ -557,6 +573,7 @@ final class ProductoComercialControlador extends Controller
             $principal=DB::table('presentaciones_productos')->where('producto_id',$id)->orderBy('id')->first();
             $res=$this->resultado($producto,$principal,true);
             $res['codigosVenta']=$this->codigosVenta($id);
+            if(ImpuestosProducto::habilitado())$res['impuestos']=(new ImpuestosProducto())->porProductos([$id])->get($id,collect())->values()->all();
             return $res;
         });
     }

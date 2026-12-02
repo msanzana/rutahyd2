@@ -349,17 +349,17 @@ $operation=approvedOperation($dev,['motivo_codigo'=>602,'producto_id'=>1,'bodega
 $dev->confirmar(req(['version'=>2,'token_confirmacion'=>(string)Str::uuid()],2),$operation);
 assertOp($operation,true);assertBalance('9','400','400');
 echo "V109G11_DIRECTA_OK\n";
-orderCI(2,'8','600');
+orderCI(3,'8','600');
 $comm2=['presentacion_id'=>2,'factor'=>'4','cantidad_documentada_comercial'=>'2','costo_comercial'=>'2400'];
-$l2=commercialOrder($oc,2,$comm2,'8','600');
+$l2=commercialOrder($oc,3,$comm2,'8','600');
 $part=['presentacion_id'=>2,'factor'=>'4','cantidad_documentada_comercial'=>'1','cantidad_recibida_comercial'=>'1','costo_comercial'=>'2400'];
 $ids=[];
 for($i=1;$i<=2;$i++){
- $id=commercialReceipt($c,$payload,2,(int)$l2->id,'CI-G11-PARCIAL-'.$i,$part,'4','4','600','2400','2856');
+ $id=commercialReceipt($c,$payload,3,(int)$l2->id,'CI-G11-PARCIAL-'.$i,$part,'4','4','600','2400','2856');
  $v=val($c->revisar(req(),$id));check(!$v['cierre_directo'],'Recepcion parcial');
  $c->confirmar(req(confirmPayload($v)),$id);$ids[]=$id;
 }
-$cid=(int)val($con->crear(req(['orden_compra_id'=>2,'recepciones'=>$ids])))['id'];
+$cid=(int)val($con->crear(req(['orden_compra_id'=>3,'recepciones'=>$ids])))['id'];
 $view=val($con->ver(req(),$cid));check($view['cierre_habilitado']&&!$view['requiere_aceptacion'],'Consolidacion de unidades base');
 $con->confirmar(req(['huella'=>$view['huella'],'token_confirmacion'=>(string)Str::uuid()]),$cid);
 assertBalance('17','494.11764706','600');

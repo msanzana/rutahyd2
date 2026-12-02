@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Transito y control documental V109G10
+name: Ruta H&D - Unidades comerciales V109G11
 
 on:
   workflow_dispatch:
@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  devoluciones:
-    name: V109G10 - CPP y transito valorizado
+  backend:
+    name: V109G11 - Compras y unidades comerciales
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -24,7 +24,7 @@ jobs:
         env:
           MARIADB_ROOT_PASSWORD: temporal_ci_solamente
           MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109g10_ci
+          MARIADB_DATABASE: rutahyd_v109g11_ci
         ports:
           - 3306:3306
         options: >-
@@ -34,8 +34,8 @@ jobs:
           --health-retries=20
 
     env:
-      BACKEND_BASE: '1a0b28a972c09bf5f18d27e3cf045ea2d30abf4a'
-      BACKEND_CANDIDATO: 'a1035a727a369d482d5c77a791893e75239bf725'
+      BACKEND_BASE: 'a1035a727a369d482d5c77a791893e75239bf725'
+      BACKEND_CANDIDATO: '4f22bbb13316a0437606fdac0289ae49c5d2d791'
       APP_ENV: testing
       APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
       CACHE_STORE: array
@@ -45,7 +45,7 @@ jobs:
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: '3306'
-      DB_DATABASE: rutahyd_v109g10_ci
+      DB_DATABASE: rutahyd_v109g11_ci
       DB_USERNAME: root
       DB_PASSWORD: temporal_ci_solamente
 
@@ -62,7 +62,7 @@ jobs:
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
 
-      - name: Verificar candidato y alcance
+      - name: Verificar candidato backend
         shell: bash
         run: |
           set -euo pipefail
@@ -73,10 +73,16 @@ jobs:
             "$BACKEND_BASE" "$BACKEND_CANDIDATO"
 
           printf '%s\n' \
-            app/Http/Controllers/DevolucionesInventarioControlador.php \
-            app/Services/LectorBaseValorizadaInventario.php \
+            app/Http/Controllers/ConsolidacionesControlador.php \
+            app/Http/Controllers/OrdenesCompraControlador.php \
+            app/Http/Controllers/RecepcionesBorradorControlador.php \
+            app/Services/PdfOrdenCompra.php \
+            app/Services/PdfRecepcionCompra.php \
             app/Services/ReferenciaDevolucionCompra.php \
-            tests/devoluciones_transito_documental_v109g10.php \
+            app/Services/UnidadComercialCompra.php \
+            config/compras_unidades.php \
+            database/espanol/50_unidades_comerciales_compras_ddl.sql \
+            tests/compras_unidades_v109g11.php \
             | sort > /tmp/esperados.txt
 
           git diff --name-only \
@@ -87,15 +93,18 @@ jobs:
 
           git diff --exit-code \
             "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- config routes database .github \
+            -- config/devoluciones.php \
+            routes .github \
             app/Services/ContextoCompras.php
 
           while IFS= read -r archivo
           do
-            php -l "$archivo"
+            if [[ "$archivo" == *.php ]]; then
+              php -l "$archivo"
+            fi
           done < /tmp/esperados.txt
 
-          echo V109G10_DELTA_OK
+          echo V109G11_BACKEND_DELTA_OK
 
       - name: Verificar aislamiento y guardas
         shell: bash
@@ -107,12 +116,14 @@ jobs:
           test "$DB_CONNECTION" = mysql
           test "$DB_HOST" = 127.0.0.1
           test "$DB_PORT" = 3306
-          test "$DB_DATABASE" = rutahyd_v109g10_ci
+          test "$DB_DATABASE" = rutahyd_v109g11_ci
           test "$MAIL_MAILER" = log
 
           php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
 
-          echo V109G10_AISLAMIENTO_OK
+          php -r '$c=require "config/compras_unidades.php"; if($c!==["habilitado"=>false])exit(1);'
+
+          echo V109G11_AISLAMIENTO_OK
 
       - name: Instalar dependencias
         run: |
@@ -121,7 +132,7 @@ jobs:
             --prefer-dist \
             --no-progress
 
-      - name: Validar devolucion con transito valorizado
+      - name: Validar flujo comercial integrado
         shell: bash
         run: |
           set -euo pipefail
@@ -129,42 +140,39 @@ jobs:
           mkdir -p resultados
 
           timeout 300s php \
-            tests/devoluciones_transito_documental_v109g10.php \
-            2>&1 | tee resultados/devoluciones.log
+            tests/compras_unidades_v109g11.php \
+            2>&1 | tee resultados/backend.log
 
           for marker in \
-            V109G10_DOCUMENTO_OK \
-            V109G10_BASE_OK \
-            V109G10_GUARDAS_OK \
-            V109G10_PERSISTENCIA_OK \
-            V109G10_VALIDACION_OK
+            V109G11_CONVERSION_OK \
+            V109G11_DIRECTA_OK \
+            V109G11_CONSOLIDACION_OK \
+            V109G11_GUARDAS_OK \
+            V109G11_VALIDACION_OK
           do
-            grep -Fx "$marker" resultados/devoluciones.log
+            grep -Fx "$marker" resultados/backend.log
           done
 
-      - name: Registrar cierre
+      - name: Registrar cierre backend
         shell: bash
         run: |
           set -euo pipefail
 
           printf '%s\n' \
-            'V109G10_VALIDACION_COMPLETA_OK' \
-            'Control documental de recepcion directa.' \
-            'Cantidad y costo de factura acreditados.' \
-            'CPP global incluye transito interno acreditado.' \
-            'Transito de compra no valorizado excluido.' \
-            'Base inicial 8 unidades, CPP 500.' \
-            'Devolucion 2 unidades a costo original 400.' \
-            'Base residual 6 unidades.' \
-            'CPP residual 533.33333333.' \
-            'Ultimo costo de compra preservado.' \
-            'Kardex de traspasos y compras intactos.' \
-            'Libro de compras original intacto.' \
-            'Referencias revertidas o inconsistentes bloqueadas.' \
-            'Dos bodegas de una sucursal.' \
-            'Evidencia de traspaso sintetica en CI.' \
-            'Sin activacion G9 ni escrituras productivas.' \
-            'Sin DDL productivos.' \
+            'V109G11_BACKEND_COMPLETO_OK' \
+            'Conversion decimal exacta.' \
+            'Orden de compra en unidad comercial.' \
+            'Cantidades de inventario en unidad base.' \
+            'Factor historico preservado.' \
+            'Valor documental preservado.' \
+            'Recepcion directa integrada.' \
+            'Recepciones parciales y consolidacion.' \
+            'Devoluciones al proveedor en unidades base.' \
+            'CPP global empresarial.' \
+            'Informacion comercial en PDF.' \
+            'Restricciones SQL verificadas en CI.' \
+            'DDL ejecutado exclusivamente en fixture local.' \
+            'Sin activacion productiva.' \
             "Candidato: $BACKEND_CANDIDATO" \
             > resultados/ESTADO.txt
 
@@ -173,7 +181,137 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rutahd-v109g10-devoluciones
+          name: rutahd-v109g11-backend
           path: resultados/
           retention-days: 30
           if-no-files-found: warn
+
+  frontend:
+    name: V109G11 - Interfaz de presentaciones
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      FRONTEND_BASE: '23a20c2104be39c99ddf29857fb11d081bc9d601'
+      FRONTEND_CANDIDATO: 'b7d9d0d88293269bcfc0dc5ad8a573be22238d8e'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: msanzana/rutahyd2front
+          ref: ${{ env.FRONTEND_CANDIDATO }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verificar candidato frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD)" = "$FRONTEND_CANDIDATO"
+
+          git merge-base --is-ancestor \
+            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO"
+
+          printf '%s\n' \
+            assets/js/compras-consultas-v66.js \
+            assets/js/ordenes-compra-v55.js \
+            assets/js/unidades-compra-v109g11.js \
+            index.html \
+            tests/unidades_compra_v109g11.mjs \
+            | sort > /tmp/esperados-front.txt
+
+          git diff --name-only \
+            "$FRONTEND_BASE" "$FRONTEND_CANDIDATO" \
+            | sort > /tmp/cambios-front.txt
+
+          diff -u \
+            /tmp/esperados-front.txt \
+            /tmp/cambios-front.txt
+
+          node --check assets/js/compras-consultas-v66.js
+
+          node --check assets/js/ordenes-compra-v55.js
+
+          node --check assets/js/unidades-compra-v109g11.js
+
+          node --check tests/unidades_compra_v109g11.mjs
+
+          grep -F \
+            'assets/js/unidades-compra-v109g11.js?v=20261202-v109g11' \
+            index.html
+
+          echo V109G11_FRONT_DELTA_OK
+
+      - name: Instalar entorno DOM aislado
+        run: |
+          mkdir -p /tmp/v109g11-js
+
+          npm install \
+            --prefix /tmp/v109g11-js \
+            --no-audit \
+            --no-fund \
+            jsdom@26.1.0
+
+      - name: Validar interfaz de unidades comerciales
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p resultados
+
+          timeout 120s node \
+            tests/unidades_compra_v109g11.mjs \
+            2>&1 | tee resultados/frontend.log
+
+          for marker in \
+            V109G11_FRONT_CONVERSION_OK \
+            V109G11_FRONT_HISTORICO_OK \
+            V109G11_FRONT_POPUP_OK
+          do
+            grep -Fx "$marker" resultados/frontend.log
+          done
+
+      - name: Registrar cierre frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          printf '%s\n' \
+            'V109G11_FRONTEND_COMPLETO_OK' \
+            'Conversion comercial mediante BigInt.' \
+            'Cantidades y costos base exactos.' \
+            'Presentacion historica preservada.' \
+            'Dialogo comercial validado en DOM aislado.' \
+            'Actualizacion de cache preparada.' \
+            'Sin escrituras productivas.' \
+            "Candidato: $FRONTEND_CANDIDATO" \
+            > resultados/ESTADO.txt
+
+          cat resultados/ESTADO.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rutahd-v109g11-frontend
+          path: resultados/
+          retention-days: 30
+          if-no-files-found: warn
+
+  cierre:
+    name: V109G11 - Validacion conjunta
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Confirmar validacion conjunta
+        run: |
+          echo V109G11_VALIDACION_COMPLETA_OK
+          echo Backend y frontend acreditados en CI.
+          echo DDL productivo pendiente de verificacion.
+          echo Sin publicacion ni activacion productiva.

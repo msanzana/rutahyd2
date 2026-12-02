@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Publicacion protegida V109G8
+name: Ruta H&D - Activacion protegida V109G9
 
 on:
   workflow_dispatch:
@@ -14,31 +14,37 @@ on:
         default: verificar
 
       confirmacion:
-        description: Solo para publicar escribir PUBLICAR-V109G8
+        description: Solo para publicar escribir PUBLICAR-V109G9
         required: false
         type: string
         default: ''
 
       verificacion_run:
-        description: ID de verificacion exitosa G8
+        description: ID de verificacion exitosa G9
         required: false
         type: string
         default: ''
 
       copia_archivada:
-        description: Respaldo G8 guardado fuera de GitHub
+        description: Respaldo G9 guardado externamente
         required: true
         type: boolean
         default: false
 
-      respaldo_g6d_archivado:
-        description: Respaldo anterior G6D guardado externamente
+      respaldo_g8_archivado:
+        description: Respaldo anterior G8 guardado externamente
         required: true
         type: boolean
         default: false
 
-      aceptacion_g6d:
-        description: Aceptacion funcional autenticada G6D
+      aceptacion_g8:
+        description: Continuidad funcional G8 comprobada
+        required: true
+        type: boolean
+        default: false
+
+      requisitos_bd_verificados:
+        description: Requisitos productivos de BD comprobados
         required: true
         type: boolean
         default: false
@@ -53,28 +59,27 @@ concurrency:
 
 jobs:
   publicacion:
-    name: V109G8 - Publicacion protegida
+    name: V109G9 - Activacion exclusiva 602
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     env:
-      VERSION: V109G8
-      SOURCE_RUN: '46590572540'
-      ARTIFACT_ID: '15458413736'
-      FRONT_ARTIFACT_ID: '15459730159'
-      SCRIPT_COMMIT: '664f41c10b85f503f401fe4f2549815db5f6911d'
-      BACKEND_CANDIDATO: '1a0b28a972c09bf5f18d27e3cf045ea2d30abf4a'
-      FRONTEND_CANDIDATO: '23a20c2104be39c99ddf29857fb11d081bc9d601'
+      VERSION: V109G9
+      SOURCE_RUN: '46777201988'
+      ARTIFACT_ID: '15555297877'
+      SCRIPT_COMMIT: '02a6e409a8a41722c5559fcafca6d9fe7cff823a'
+      BACKEND_CANDIDATO: '51e49ef4d4f543a59b8e13bdce827b7925d4a912'
       MODO: ${{ inputs.modo }}
       CONFIRMACION: ${{ inputs.confirmacion }}
       VERIFIED_RUN: ${{ inputs.verificacion_run }}
       ARCHIVED: ${{ inputs.copia_archivada }}
-      G6D_ARCHIVED: ${{ inputs.respaldo_g6d_archivado }}
-      G6D_ACCEPTED: ${{ inputs.aceptacion_g6d }}
+      G8_ARCHIVED: ${{ inputs.respaldo_g8_archivado }}
+      G8_ACCEPTED: ${{ inputs.aceptacion_g8 }}
+      DB_VERIFIED: ${{ inputs.requisitos_bd_verificados }}
 
     steps:
-      - name: Verificar autorizacion y evidencia anterior
+      - name: Verificar autorizacion y evidencia
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -87,16 +92,17 @@ jobs:
           python3 - <<'PY'
           from datetime import datetime, timezone
 
-          now = datetime.now(timezone.utc)
-          assert datetime(2026,11,28,8,14,tzinfo=timezone.utc) <= now
-          assert now < datetime(2026,12,28,8,14,tzinfo=timezone.utc), 'Auditoria de clave vencida'
+          now=datetime.now(timezone.utc)
+          assert datetime(2026,11,28,8,14,tzinfo=timezone.utc)<=now
+          assert now<datetime(2026,12,28,8,14,tzinfo=timezone.utc)
           PY
 
           if [[ "$MODO" == publicar ]]; then
-            test "$CONFIRMACION" = PUBLICAR-V109G8
+            test "$CONFIRMACION" = PUBLICAR-V109G9
             test "$ARCHIVED" = true
-            test "$G6D_ARCHIVED" = true
-            test "$G6D_ACCEPTED" = true
+            test "$G8_ARCHIVED" = true
+            test "$G8_ACCEPTED" = true
+            test "$DB_VERIFIED" = true
 
             [[ "$VERIFIED_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
             test "$VERIFIED_RUN" != "$GITHUB_RUN_ID"
@@ -110,15 +116,15 @@ jobs:
             python3 - <<'PY'
           import json, os
 
-          a = json.load(open('verificacion.json'))
-          b = json.load(open('actual.json'))
+          a=json.load(open('verificacion.json'))
+          b=json.load(open('actual.json'))
 
-          assert a['status'] == 'completed'
-          assert a['conclusion'] == 'success'
-          assert a['head_branch'] == 'main'
-          assert a['workflow_id'] == b['workflow_id']
-          assert a['event'] == 'workflow_dispatch'
-          assert a['id'] == int(os.environ['VERIFIED_RUN'])
+          assert a['status']=='completed'
+          assert a['conclusion']=='success'
+          assert a['head_branch']=='main'
+          assert a['workflow_id']==b['workflow_id']
+          assert a['event']=='workflow_dispatch'
+          assert a['id']==int(os.environ['VERIFIED_RUN'])
           PY
 
             previous_commit=$(jq -r .head_sha verificacion.json)
@@ -138,12 +144,16 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" \
             > artefactos.json
 
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46774284777" \
+            > publicacion-g8.json
+
           python3 - <<'PY'
-          import json, os
+          import json
 
           r=json.load(open('origen.json'))
-          assert r['id']==46590572540
-          assert r['head_sha']=='cad6ebb6e5f54efc9402de3b272ba1ed86b2a9b5'
+
+          assert r['id']==46777201988
+          assert r['head_sha']=='b59aec4e808ead416b83ecab8bfa52c2c257e0d0'
           assert r['head_branch']=='main'
           assert r['status']=='completed'
           assert r['conclusion']=='success'
@@ -153,30 +163,24 @@ jobs:
               for a in json.load(open('artefactos.json'))['artifacts']
           }
 
-          expected={
-              15458413736:(
-                  'rutahd-v109g7c-backend',
-                  599,
-                  '07fb8372e23939e11e16a62cd28f0644af65b5de42bb64f569efb9edf2260744'
-              ),
-              15459730159:(
-                  'rutahd-v109g7c-frontend',
-                  488,
-                  '402347f78a617f29faf0458f4aa755b50cd42fb202d5a7bad46d4457cd25ece6'
-              )
-          }
+          a=artifacts[15555297877]
 
-          for aid,(name,size,digest) in expected.items():
-              a=artifacts[aid]
-              assert a['name']==name
-              assert a['size_in_bytes']==size
-              assert a['digest']=='sha256:'+digest
-              assert a['expired'] is False
+          assert a['name']=='rutahd-v109g9-habilitacion'
+          assert a['size_in_bytes']==667
+          assert a['expired'] is False
+          assert a['digest']=='sha256:42877f5992bb7eb402adfc7f47e2ca9b15f547cef5124672d1ef4ed5d344ad3e'
 
-          print('V109G8_EVIDENCIA_OK')
+          g8=json.load(open('publicacion-g8.json'))
+
+          assert g8['id']==46774284777
+          assert g8['head_sha']=='5703657c947e83c3d3b0d5973c2008456161a32a'
+          assert g8['status']=='completed'
+          assert g8['conclusion']=='success'
+
+          print('V109G9_EVIDENCIA_OK')
           PY
 
-      - name: Obtener scripts protegidos
+      - name: Obtener publicador protegido
         uses: actions/checkout@v4
         with:
           ref: ${{ env.SCRIPT_COMMIT }}
@@ -190,15 +194,6 @@ jobs:
         with:
           ref: ${{ env.BACKEND_CANDIDATO }}
           path: fuente-backend
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Obtener frontend acreditado
-        uses: actions/checkout@v4
-        with:
-          repository: msanzana/rutahyd2front
-          ref: ${{ env.FRONTEND_CANDIDATO }}
-          path: fuente-frontend
           fetch-depth: 0
           persist-credentials: false
 
@@ -230,34 +225,26 @@ jobs:
           SRC=fuente-publicador/deployment/scripts
 
           python3 -m py_compile \
-            "$SRC/pub-v109g8-package.py" \
-            "$SRC/pub-v109g8-preflight.py" \
-            "$SRC/pub-v109g8-transaction.py"
+            "$SRC/pub-v109g9-package.py" \
+            "$SRC/pub-v109g9-preflight.py" \
+            "$SRC/pub-v109g9-transaction.py"
 
-          node --check "$SRC/pub-v109g8-http.cjs"
+          node --check "$SRC/pub-v109g9-http.cjs"
 
-          python3 "$SRC/pub-v109g8-package.py"
+          python3 "$SRC/pub-v109g9-package.py"
 
-          find paquete/candidato/backend \
-            -type f -name '*.php' -print0 \
-            | xargs -0 -r -n 1 php -l
+          php -l paquete/candidato/backend/config/devoluciones.php
 
-          find paquete/candidato/frontend \
-            -type f -name '*.js' -print0 \
-            | xargs -0 -r -n 1 node --check
-
-          php -r '$c=require "fuente-backend/config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
-
-          cp "$SRC/pub-v109g8-preflight.py" \
+          cp "$SRC/pub-v109g9-preflight.py" \
             "$RUNNER_TEMP/pub07-preflight.py"
 
-          cp "$SRC/pub-v109g8-transaction.py" \
+          cp "$SRC/pub-v109g9-transaction.py" \
             "$RUNNER_TEMP/pub07-transaction.py"
 
-          cp "$SRC/pub-v109g8-http.cjs" \
+          cp "$SRC/pub-v109g9-http.cjs" \
             "$RUNNER_TEMP/pub07-http.cjs"
 
-          echo V109G8_INTEGRIDAD_OK
+          echo V109G9_INTEGRIDAD_OK
 
       - name: Obtener respaldo de verificacion anterior
         if: inputs.modo == 'publicar'
@@ -339,7 +326,7 @@ jobs:
               encoding='utf-8'
           ) as f:
 
-              f.write('\n## V109G8 - Preflight\n')
+              f.write('\n## V109G9 - Preflight\n')
 
               for name in (
                   'candidates',
@@ -358,18 +345,16 @@ jobs:
                   f.write(f'  - {item}\n')
 
           assert r['blockers']==[], 'Preflight bloqueado'
-          assert r['candidates']==6
-          assert r['existing']==6
+          assert r['candidates']==1
+          assert r['existing']==1
           assert r['absent']==0
-          assert len(r['plan'])==6
-          assert all(
-              row['action']=='reemplazar'
-              for row in r['plan']
-          )
-          assert r['local_rollback_cases']==6
-          assert r['isolated_ftps_rollback_cases']==6
+          assert len(r['plan'])==1
+          assert r['plan'][0]['path']=='backend/config/devoluciones.php'
+          assert r['plan'][0]['action']=='reemplazar'
+          assert r['local_rollback_cases']==1
+          assert r['isolated_ftps_rollback_cases']==1
 
-          print('V109G8_PREFLIGHT_OK')
+          print('V109G9_PREFLIGHT_OK')
           PY
 
       - name: Verificar retorno del respaldo almacenado

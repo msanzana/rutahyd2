@@ -142,11 +142,20 @@ final class PdfOrdenCompra
                 $cantidad=(string)($row['cantidad']??'0');
                 $costo=(string)($row['costo_unitario_neto']??'0');
                 $subtotal=(string)($row['subtotal_neto']??'0');
+                $commercial=(new UnidadComercialCompra())->acreditar($row,true);
+                if($commercial){
+                    $cantidad=$commercial['cantidad_documentada_comercial'];
+                    $costo=$commercial['costo_comercial'];
+                }
                 $s.=self::cmdText(49,$y,self::truncar($sku.'  '.$nombre,42),8);
                 $s.=self::cmdText(331,$y,$cantidad,8);
                 $s.=self::cmdText(398,$y,'$ '.number_format((float)$costo,4,',','.'),8);
                 $s.=self::cmdText(484,$y,'$ '.number_format((float)$subtotal,2,',','.'),8);
-                $s.=self::sep(45,$y-7,551);
+                if($commercial){
+                    $meta='Presentación: '.$row['nombre_presentacion_compra_snapshot'].' x '.$commercial['factor'].' | Base: '.$commercial['cantidad_documentada_base'].' unidades';
+                    $s.=self::cmdText(49,$y-9,self::truncar($meta,105),6);
+                }
+                $s.=self::sep(45,$y-($commercial?14:7),551);
                 $y-=20;
             }
             if($index===$totalPaginas-1){

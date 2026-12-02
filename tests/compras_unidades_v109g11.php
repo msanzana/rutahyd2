@@ -279,11 +279,11 @@ echo "V109G11_CONVERSION_OK\n";
 $commercial=['presentacion_id'=>1,'factor'=>'6','cantidad_documentada_comercial'=>'2','costo_comercial'=>'2400'];
 reject(fn()=>$u->capturar(1,$commercial,'12','0','400',true),409);
 // Ampliar exclusivamente fixture de MariaDB local; no conectar con producción.
-DB::statement("ALTER TABLE detalles_ordenes_compra MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, ADD subtotal_neto DECIMAL(15,2) NOT NULL DEFAULT 0");
-DB::statement("ALTER TABLE ordenes_compra ADD solicitada_en DATETIME NULL, ADD observaciones TEXT NULL, ADD subtotal_neto DECIMAL(15,2) NOT NULL DEFAULT 0, ADD total_impuestos DECIMAL(15,2) NOT NULL DEFAULT 0, ADD total_bruto DECIMAL(15,2) NOT NULL DEFAULT 0");
+DB::statement("ALTER TABLE detalles_ordenes_compra MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, ADD subtotal_neto DECIMAL(28,8) NOT NULL DEFAULT 0");
+DB::statement("ALTER TABLE ordenes_compra ADD solicitada_en DATETIME NULL, ADD observaciones TEXT NULL, ADD subtotal_neto DECIMAL(28,8) NOT NULL DEFAULT 0, ADD total_impuestos DECIMAL(28,8) NOT NULL DEFAULT 0, ADD total_bruto DECIMAL(28,8) NOT NULL DEFAULT 0");
 DB::statement("ALTER TABLE proveedores ADD nombre VARCHAR(190) NOT NULL DEFAULT 'Proveedor CI', ADD correo_electronico VARCHAR(190) NULL, ADD direccion VARCHAR(190) NULL");
 DB::statement("ALTER TABLE sucursales ADD nombre VARCHAR(190) NOT NULL DEFAULT 'Sucursal CI'");
-DB::statement("ALTER TABLE presentaciones_productos ADD nombre VARCHAR(150) NOT NULL DEFAULT 'Presentacion CI', ADD unidades_por_envase DECIMAL(15,3) NOT NULL DEFAULT 1, ADD activo TINYINT NOT NULL DEFAULT 1");
+DB::statement("ALTER TABLE presentaciones_productos ADD nombre VARCHAR(150) NOT NULL DEFAULT 'Presentacion CI', ADD unidades_por_envase DECIMAL(28,8) NOT NULL DEFAULT 1, ADD activo TINYINT NOT NULL DEFAULT 1");
 DB::statement("CREATE TABLE productos_proveedores(id BIGINT PRIMARY KEY,producto_id BIGINT,proveedor_id BIGINT,activo TINYINT)");
 DB::table('productos_proveedores')->insert(['id'=>1,'producto_id'=>1,'proveedor_id'=>1,'activo'=>1]);
 DB::table('modulos_estados')->insert(['modulo_id'=>1,'estado_id'=>1,'activo'=>1]);
@@ -309,6 +309,12 @@ function commercialOrder($oc,int $id,array $input,string $qty,string $cost):obje
  $r=req(['proveedor_id'=>1,'solicitada_en'=>'2026-12-02','observaciones'=>'CI G11','detalles'=>[[
  'producto_id'=>1,'cantidad'=>$qty,'costo_unitario_neto'=>$cost,'unidad_comercial'=>$input]]]);
  $app->instance('request',$r);
+ // Laravel AuthServiceProvider puede reemplazar el resolver al rebind.
+ // Restaurar solo la identidad sintetica del request de esta prueba.
+ $r->setUserResolver(fn()=>(object)['id'=>1]);
+ check((int)$r->user()->id===1&&(int)$r->attributes->get('id_token_acceso')===1,'Contexto sintetico CI');
+ check(request()===$r&&(int)request()->user()->id===1,'Request global CI');
+ echo "V109G11B_SESION_CI_OK\n";
  $quote=val($oc->calcular($r));check(isset($quote['total_bruto']),'Cotizacion real');
  $res=val($oc->actualizar($r,$id));check((int)$res['id']===$id,'OC actualizada');
  $d=DB::table('detalles_ordenes_compra')->where('orden_compra_id',$id)->first();

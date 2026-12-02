@@ -1,0 +1,72 @@
+name: Ruta H&D - Impuestos productos V109G11C
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: rutahyd_v109g11c_ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: rutahyd_v109g11c_ci
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7694e4838d9c2cc1bde7188bbf0cd1ad0f5cca6d
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Verificar sintaxis y guardas
+        run: |
+          php -l app/Services/ImpuestosProducto.php
+          php -l app/Http/Controllers/ProductoComercialControlador.php
+          php -l tests/impuestos_producto_v109g11c.php
+          php -r '$c=require "config/productos_impuestos.php"; if($c!==["habilitado"=>false])exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Probar catalogo y pivote en MariaDB aislada
+        run: |
+          set -euo pipefail
+          php tests/impuestos_producto_v109g11c.php | tee /tmp/impuestos.log
+          grep -Fx V109G11C_IMPUESTOS_CATALOGO_OK /tmp/impuestos.log
+          grep -Fx V109G11C_IMPUESTOS_PIVOTE_OK /tmp/impuestos.log
+          grep -Fx V109G11C_IMPUESTOS_GUARDAS_OK /tmp/impuestos.log
+      - uses: actions/checkout@v4
+        with:
+          repository: msanzana/rutahyd2front
+          ref: 68c2c0c2b8edc4c1490823ab400ee931f2aadec5
+          path: frontend
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verificar sintaxis frontend y cache
+        run: |
+          node --check frontend/assets/js/productos-remotos.js
+          grep -F 'assets/js/productos-remotos.js?v=20261202-v109g11c' frontend/index.html
+          echo V109G11C_IMPUESTOS_SINTAXIS_FRONT_OK
+      - name: Cierre parcial de impuestos
+        run: |
+          echo 'Catalogo, pivote y guardas; sintaxis frontend. Sin publicacion ni DDL productivo.'
+          echo 'Pendientes prueba integral CRUD y DOM, presentaciones multiples y proveedores.'

@@ -66,7 +66,10 @@ final class OrdenesCompraControlador extends Controller
             ->orderBy('d.id')
             ->get(['d.*','p.sku','p.nombre'])
             ->map(fn($d)=>(array)$d)->all();
-        foreach($data['detalles'] as $d)(new UnidadComercialCompra())->acreditar($d,true);
+        $data['unidades_comerciales_habilitadas']=config('compras_unidades.habilitado')===true;
+        $opciones=$this->presentaciones(array_map(fn($d)=>(int)$d['producto_id'],$data['detalles']));
+        foreach($data['detalles'] as &$d){(new UnidadComercialCompra())->acreditar($d,true);$d['presentaciones_compra']=$opciones[(int)$d['producto_id']]??[];}
+        unset($d);
         return $data;
     }
 
@@ -133,10 +136,24 @@ final class OrdenesCompraControlador extends Controller
             throw ValidationException::withMessages([
                 'productos'=>['Uno o más productos no pertenecen al proveedor activo.']
             ]);
-        return $this->respuesta(['costos'=>$productos->map(fn($p)=>[
+        $opciones=$this->presentaciones($ids);
+        return $this->respuesta(['unidades_comerciales_habilitadas'=>config('compras_unidades.habilitado')===true,'costos'=>$productos->map(fn($p)=>[
             'producto_id'=>(int)$p->id,
             'costo_unitario_neto'=>$p->costo_neto===null?null:(string)$p->costo_neto,
+            'presentaciones_compra'=>$opciones[(int)$p->id]??[],
         ])->values()->all()]);
+    }
+
+    private function presentaciones(array $ids): array
+    {
+        if(config('compras_unidades.habilitado')!==true||!$ids)return [];
+        $out=[];
+        foreach(DB::table('presentaciones_productos')->whereIn('producto_id',$ids)->where('activo',1)
+            ->where('unidades_por_envase','>',0)->orderBy('id')->get(['id','producto_id','nombre','unidades_por_envase']) as $p){
+            $pid=(int)$p->producto_id;
+            $out[$pid][]=['id'=>(string)$p->id,'nombre'=>(string)$p->nombre,'factor'=>(string)$p->unidades_por_envase];
+        }
+        return $out;
     }
 
     public function listar(Request $request)

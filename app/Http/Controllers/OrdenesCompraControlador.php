@@ -340,7 +340,7 @@ final class OrdenesCompraControlador extends Controller
             $persistido=DB::table('ordenes_compra')->where('id',$id)
                 ->first(['subtotal_neto','total_impuestos','total_bruto']);
             foreach($totales as $campo=>$importe){
-                if((string)$persistido->{$campo}!==$importe)
+                if($persistido===null||$persistido->{$campo}===null||!\Brick\Math\BigDecimal::of((string)$persistido->{$campo})->isEqualTo($importe))
                     throw new \RuntimeException('No se pudo persistir '.$campo.' de la orden');
             }
             return $id;

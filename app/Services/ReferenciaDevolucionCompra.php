@@ -30,11 +30,13 @@ final class ReferenciaDevolucionCompra
         return [$c,$o];
     }
     private function linea(object $d,object $o,int $pid,bool $permiteCero=false): array {
+        (new UnidadComercialCompra())->acreditar($d);
         $q=$this->qty($d->cantidad_aceptada);$cost=$this->qty($d->costo_unitario_neto);
         abort_unless((int)$d->producto_id===$pid&&$d->presentacion_id===null&&$this->qty($d->unidades_por_presentacion_snapshot)->isEqualTo(1)
             &&($permiteCero||$q->isPositive())&&($q->isZero()||$cost->isPositive())&&$q->isLessThanOrEqualTo($this->qty($d->cantidad_recibida)),409,'Detalle de compra no conciliable.');
         $ol=DB::table('detalles_ordenes_compra')->where('id',$d->detalle_orden_compra_id)->where('orden_compra_id',$o->id)->where('producto_id',$pid)->lockForUpdate()->first();
         abort_unless($ol,409,'Detalle de orden incompatible.');
+        (new UnidadComercialCompra())->acreditar($ol,true);
         return [$q,$cost];
     }
     /** Cantidad física acreditada y cupo facturado son magnitudes distintas.

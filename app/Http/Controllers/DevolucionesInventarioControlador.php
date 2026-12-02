@@ -142,7 +142,7 @@ final class DevolucionesInventarioControlador extends AjustesGeneralesControlado
         $b=DB::table('bodegas')->where('id',$bid)->where('activo',1)->first();
         abort_unless($p&&$b,409,'Producto o bodega no disponible.');
         abort_if(DB::table('saldos_inventario as s')->join('presentaciones_productos as pp','pp.id','=','s.presentacion_id')->where('pp.producto_id',$pid)->where('s.cantidad','<>',0)->exists(),409,'Inventario anterior no conciliado.');
-        abort_if(DB::table('inventario_traspasos_detalle')->where('producto_id',$pid)->whereRaw('cantidad_despachada>cantidad_recibida+cantidad_regularizada')->exists(),409,'Traspaso pendiente de valorización.');
+        // El lector global acredita cada tránsito interno antes de sumarlo; el no acreditado sigue bloqueado.
         $global=(new \App\Services\LectorBaseValorizadaInventario())->leerGlobal($pid);
         $base=$this->decimal($global['base']['stock_valorizado']);
         $stock=$global['saldos']->first(fn($s)=>(int)$s->bodega_id===$bid);

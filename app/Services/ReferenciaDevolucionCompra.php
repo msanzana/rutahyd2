@@ -211,6 +211,8 @@ final class ReferenciaDevolucionCompra
                 &&$this->qty($cd->cantidad_aceptada)->isEqualTo($q)&&$this->qty($cd->costo_unitario_neto_ponderado)->isEqualTo($cost),409,'Detalle consolidado no atribuible a una compra.');
             abort_if(DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d->id)->where('tipo_movimiento',1)->exists(),409,'Recepción también liberada directamente.');
         }else{
+            [, $cap]=$this->cupoConsolidado($d,$r,$c,$q,$cost);
+            abort_unless($cap->isEqualTo($q)&&$this->qty($d->cantidad_documentada)->isEqualTo($q),409,'Recepción directa requiere coincidencia documental completa.');
             abort_unless($r->recepcion_consolidada_id===null&&$this->estado($r,'RECEPCIONADA')&&(int)$r->recepcion_tipo===1
                 &&$this->qty($d->cantidad_rechazada)->isZero()&&$q->isEqualTo($this->qty($d->cantidad_recibida))
                 &&(int)$k->tipo_documento_id===(int)$c->documento_id&&(string)$k->folio_documento===(string)$c->folio,409,'Recepción directa incompatible.');

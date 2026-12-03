@@ -1,231 +1,72 @@
-
-name: Ruta H&D - Correccion unidades comerciales V109G11B
-
+name: Ruta H&D - Impuestos productos V109G11C
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: rutahd-validacion-v109g3a
-  cancel-in-progress: false
-
 jobs:
-  backend:
-    name: V109G11B - Validacion backend corregido
-    if: github.ref == 'refs/heads/main'
+  validar:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-
+    timeout-minutes: 15
     services:
       mariadb:
-        image: mariadb:11.4
+        image: mariadb:10.11
         env:
-          MARIADB_ROOT_PASSWORD: temporal_ci_solamente
-          MARIADB_ROOT_HOST: '%'
-          MARIADB_DATABASE: rutahyd_v109g11_ci
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: rutahyd_v109g11c_ci
         ports:
           - 3306:3306
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
     env:
-      BACKEND_BASE: '4f22bbb13316a0437606fdac0289ae49c5d2d791'
-      BACKEND_CANDIDATO: '2e10832d6862f3e3d82c3380729be398769d2808'
       APP_ENV: testing
-      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       CACHE_STORE: array
       SESSION_DRIVER: array
-      QUEUE_CONNECTION: sync
-      MAIL_MAILER: log
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
-      DB_PORT: '3306'
-      DB_DATABASE: rutahyd_v109g11_ci
+      DB_PORT: 3306
+      DB_DATABASE: rutahyd_v109g11c_ci
       DB_USERNAME: root
-      DB_PASSWORD: temporal_ci_solamente
-
+      DB_PASSWORD: ci_local
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.BACKEND_CANDIDATO }}
-          fetch-depth: 0
+          ref: 7694e4838d9c2cc1bde7188bbf0cd1ad0f5cca6d
           persist-credentials: false
-
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.4'
+          php-version: '8.3'
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
-
-      - name: Verificar candidato y correcciones
-        shell: bash
+      - name: Verificar sintaxis y guardas
         run: |
-          set -euo pipefail
-
-          test "$(git rev-parse HEAD)" = "$BACKEND_CANDIDATO"
-
-          git merge-base --is-ancestor \
-            "$BACKEND_BASE" "$BACKEND_CANDIDATO"
-
-          printf '%s\n' \
-            app/Http/Controllers/OrdenesCompraControlador.php \
-            tests/compras_unidades_v109g11.php \
-            | sort > /tmp/esperados.txt
-
-          git diff --name-only \
-            "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            | sort > /tmp/cambios.txt
-
-          diff -u /tmp/esperados.txt /tmp/cambios.txt
-
-          git diff --exit-code \
-            "$BACKEND_BASE" "$BACKEND_CANDIDATO" \
-            -- config routes database .github \
-            app/Services/ContextoCompras.php
-
-          php -l \
-            app/Http/Controllers/OrdenesCompraControlador.php
-
-          php -l \
-            tests/compras_unidades_v109g11.php
-
-          echo V109G11B_DELTA_OK
-
-      - name: Verificar aislamiento y guardas
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test ! -f .env
-          test "$APP_ENV" = testing
-          test "$DB_CONNECTION" = mysql
-          test "$DB_HOST" = 127.0.0.1
-          test "$DB_PORT" = 3306
-          test "$DB_DATABASE" = rutahyd_v109g11_ci
-          test "$MAIL_MAILER" = log
-
-          php -r '$c=require "config/devoluciones.php"; if(count($c)!==11)exit(1); foreach($c as $v)if($v!==false&&$v!==null&&$v!==[])exit(1);'
-
-          php -r '$c=require "config/compras_unidades.php"; if($c!==["habilitado"=>false])exit(1);'
-
-          echo V109G11B_AISLAMIENTO_OK
-
+          php -l app/Services/ImpuestosProducto.php
+          php -l app/Http/Controllers/ProductoComercialControlador.php
+          php -l tests/impuestos_producto_v109g11c.php
+          php -r '$c=require "config/productos_impuestos.php"; if($c!==["habilitado"=>false])exit(1);'
       - name: Instalar dependencias
-        run: |
-          composer install \
-            --no-interaction \
-            --prefer-dist \
-            --no-progress
-
-      - name: Validar flujo comercial corregido
-        shell: bash
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Probar catalogo y pivote en MariaDB aislada
         run: |
           set -euo pipefail
-
-          mkdir -p resultados
-
-          timeout 300s php \
-            tests/compras_unidades_v109g11.php \
-            2>&1 | tee resultados/backend.log
-
-          for marker in \
-            V109G11B_SESION_CI_OK \
-            V109G11_CONVERSION_OK \
-            V109G11_DIRECTA_OK \
-            V109G11_CONSOLIDACION_OK \
-            V109G11_GUARDAS_OK \
-            V109G11_VALIDACION_OK
-          do
-            grep -Fx "$marker" resultados/backend.log
-          done
-
-      - name: Registrar cierre backend
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          printf '%s\n' \
-            'V109G11B_BACKEND_COMPLETO_OK' \
-            'Contexto de usuario sintetico restaurado.' \
-            'Autenticacion productiva sin modificaciones.' \
-            'Escala DECIMAL 28,8 reproducida en CI.' \
-            'Comparacion monetaria exacta mediante BigDecimal.' \
-            'Conversion comercial y cantidades base.' \
-            'Recepcion directa y consolidaciones.' \
-            'Devolucion al proveedor.' \
-            'CPP global empresarial preservado.' \
-            'Documentos historicos preservados.' \
-            'Restricciones SQL verificadas en CI.' \
-            'Sin DDL productivos.' \
-            'Sin publicacion ni activacion productiva.' \
-            "Candidato: $BACKEND_CANDIDATO" \
-            > resultados/ESTADO.txt
-
-          cat resultados/ESTADO.txt
-
-      - uses: actions/upload-artifact@v4
-        if: always()
+          php tests/impuestos_producto_v109g11c.php | tee /tmp/impuestos.log
+          grep -Fx V109G11C_IMPUESTOS_CATALOGO_OK /tmp/impuestos.log
+          grep -Fx V109G11C_IMPUESTOS_PIVOTE_OK /tmp/impuestos.log
+          grep -Fx V109G11C_IMPUESTOS_GUARDAS_OK /tmp/impuestos.log
+      - uses: actions/checkout@v4
         with:
-          name: rutahd-v109g11b-backend
-          path: resultados/
-          retention-days: 30
-          if-no-files-found: warn
-
-  cierre:
-    name: V109G11B - Cierre integrado
-    needs: backend
-    runs-on: ubuntu-24.04
-
-    permissions:
-      contents: read
-      actions: read
-
-    env:
-      GH_TOKEN: ${{ github.token }}
-
-    steps:
-      - name: Verificar evidencia frontend acreditada
-        shell: bash
+          repository: msanzana/rutahyd2front
+          ref: 68c2c0c2b8edc4c1490823ab400ee931f2aadec5
+          path: frontend
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verificar sintaxis frontend y cache
         run: |
-          set -euo pipefail
-
-          gh api \
-            repos/msanzana/rutahyd2/actions/jobs/143575336083 \
-            > frontend.json
-
-          gh api \
-            repos/msanzana/rutahyd2/actions/artifacts/15623521408 \
-            > artefacto.json
-
-          python3 - <<'PY'
-          import json
-
-          job=json.load(open('frontend.json'))
-          artifact=json.load(open('artefacto.json'))
-
-          assert job['run_id']==46913578954
-          assert job['conclusion']=='success'
-
-          assert artifact['id']==15623521408
-          assert artifact['name']=='rutahd-v109g11-frontend'
-          assert artifact['expired'] is False
-
-          assert artifact['digest']==(
-              'sha256:7000d145a3daffc75646c2777d63e0f701'
-              'f2d19cc40d9efa950b382e918119ca'
-          )
-
-          print('V109G11B_FRONTEND_ACREDITADO_OK')
-          PY
-
-      - name: Confirmar cierre conjunto
+          node --check frontend/assets/js/productos-remotos.js
+          grep -F 'assets/js/productos-remotos.js?v=20261202-v109g11c' frontend/index.html
+          echo V109G11C_IMPUESTOS_SINTAXIS_FRONT_OK
+      - name: Cierre parcial de impuestos
         run: |
-          echo V109G11B_VALIDACION_COMPLETA_OK
-          echo Backend corregido y frontend acreditado.
-          echo DDL50 pendiente de aplicacion manual.
-          echo Sin publicacion productiva.
+          echo 'Catalogo, pivote y guardas; sintaxis frontend. Sin publicacion ni DDL productivo.'
+          echo 'Pendientes prueba integral CRUD y DOM, presentaciones multiples y proveedores.'

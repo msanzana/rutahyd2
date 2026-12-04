@@ -30,8 +30,9 @@ final class RevisionTributariaPerdidasControlador extends Controller
             $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;$this->acceso($r);$uid=(int)$r->user()->id;
             $o=DB::table('inventario_operaciones as o')->join('estados as e','e.id','=','o.estado_id')->where('o.id',$id)->where('o.sucursal_id',$sid)->where('o.clase','AJUSTE')
                 ->whereIn('o.motivo_codigo_snapshot',array_merge(range(301,311),range(401,409)))->where('e.codigo','INV_CONFIRMADA')
-                ->select('o.id','o.numero_interno','o.version','o.revision_tributaria','o.evaluacion_aviso_sii','o.creado_por','o.confirmado_por')->first();
+                ->select('o.id','o.numero_interno','o.version','o.revision_tributaria','o.evaluacion_aviso_sii','o.creado_por','o.confirmado_por')->lockForUpdate()->first();
             abort_unless($o,404,'Pérdida no disponible.');
+            \App\Services\AlcanceAjusteInventario::acreditar($id,$sid);
             $out=['id'=>(int)$o->id,'numero'=>$o->numero_interno,'version'=>(int)$o->version,'revision'=>$o->revision_tributaria,'evaluacion'=>$o->evaluacion_aviso_sii,
                 'puede_revisar'=>$o->revision_tributaria==='PENDIENTE'&&in_array($o->evaluacion_aviso_sii,['NO_APLICA','PENDIENTE'],true)&&$uid!==(int)$o->creado_por&&$uid!==(int)$o->confirmado_por,
                 'decisiones'=>$o->evaluacion_aviso_sii==='NO_APLICA'?['NO_APLICA']:['NO_REQUIERE_AVISO','REQUIERE_AVISO'],'aviso_emitido'=>false,'emision_automatica'=>false];

@@ -1,0 +1,70 @@
+name: Ruta H&D - Correccion concurrencia V109G17B
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: concurrencia
+            db: rutahyd_v109g17_ci
+            script: traspasos_concurrencia_v109g17.php
+          - suite: regresion-http
+            db: rutahyd_v109g16b_ci
+            script: traspaso_api_v109g16b.php
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: ${{ matrix.db }}
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: ${{ matrix.db }}
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+      SUITE: ${{ matrix.suite }}
+      SCRIPT: ${{ matrix.script }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2f08a13cfde795263144b6e377aee52cb89332d6
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Sintaxis y guardas
+        run: |
+          set -euo pipefail
+          php -l app/Http/Controllers/TraspasosInventarioControlador.php
+          php -l "tests/$SCRIPT"
+          php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false)exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validar correccion y regresion
+        run: |
+          set -euo pipefail
+          php "tests/$SCRIPT" | tee /tmp/g17b.log
+          if [ "$SUITE" = concurrencia ]; then
+            for marker in DESPACHO_CONCURRENTE RECEPCION_CONCURRENTE GUARDAS; do grep -Fx "V109G17_${marker}_OK" /tmp/g17b.log; done
+          else
+            for marker in HTTP_DESPACHO HTTP_RECEPCION COMPAT_LOCAL VALIDACION; do grep -Fx "V109G16B_${marker}_OK" /tmp/g17b.log; done
+          fi
+          echo 'Frontend sin delta, DOM acreditado en run 47272130694. No publicacion.'

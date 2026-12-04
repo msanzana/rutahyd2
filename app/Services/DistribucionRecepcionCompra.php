@@ -57,5 +57,18 @@ final class DistribucionRecepcionCompra
             &&BigDecimal::of((string)$x->cantidad_documentada)->isEqualTo((string)$d->cantidad_documentada)
             &&BigDecimal::of((string)$x->cantidad_contada)->isEqualTo($r)
             &&BigDecimal::of((string)$x->cantidad_diferencia)->isEqualTo($q),409,'Evidencia de rechazo incompatible.');
+        $doc=BigDecimal::of((string)$d->cantidad_documentada);
+        $delta=$a->minus($doc);
+        $diff=DB::table('recepcion_diferencias')->where('recepcion_id',$d->recepcion_id)
+            ->where('recepcion_detalle_id',$d->id)->where('producto_id',$d->producto_id)
+            ->where('motivo',self::DIFERENCIA_ADMITIDA)->get();
+        abort_unless($diff->count()===($delta->isZero()?0:1),409,'Diferencia aceptada no acreditada.');
+        if(!$delta->isZero()){
+            $x=$diff->first();
+            abort_unless($x->tipo_diferencia===($delta->isNegative()?'FALTANTE':'EXCEDENTE')
+                &&BigDecimal::of((string)$x->cantidad_documentada)->isEqualTo($doc)
+                &&BigDecimal::of((string)$x->cantidad_contada)->isEqualTo($a)
+                &&BigDecimal::of((string)$x->cantidad_diferencia)->isEqualTo($delta->abs()),409,'Diferencia aceptada incompatible.');
+        }
     }
 }

@@ -1,20 +1,11 @@
-name: Ruta H&D - Correccion concurrencia V109G17B
+
+name: Ruta H&D - Concurrencia cruzada V109G18
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   validar:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: concurrencia
-            db: rutahyd_v109g17_ci
-            script: traspasos_concurrencia_v109g17.php
-          - suite: regresion-http
-            db: rutahyd_v109g16b_ci
-            script: traspaso_api_v109g16b.php
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -22,7 +13,7 @@ jobs:
         image: mariadb:11.4
         env:
           MARIADB_ROOT_PASSWORD: ci_local
-          MARIADB_DATABASE: ${{ matrix.db }}
+          MARIADB_DATABASE: rutahyd_v109g18_ci
         ports:
           - 3306:3306
         options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
@@ -35,15 +26,13 @@ jobs:
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
-      DB_DATABASE: ${{ matrix.db }}
+      DB_DATABASE: rutahyd_v109g18_ci
       DB_USERNAME: root
       DB_PASSWORD: ci_local
-      SUITE: ${{ matrix.suite }}
-      SCRIPT: ${{ matrix.script }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2f08a13cfde795263144b6e377aee52cb89332d6
+          ref: 51dc5bcb7a87cec35f6d5bcd0a14318330f45f09
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -53,18 +42,16 @@ jobs:
       - name: Sintaxis y guardas
         run: |
           set -euo pipefail
-          php -l app/Http/Controllers/TraspasosInventarioControlador.php
-          php -l "tests/$SCRIPT"
-          php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false)exit(1);'
+          php -l tests/concurrencia_cruzada_v109g18.php
+          php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; $d=require "config/devoluciones.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false||$d["escrituras"]!==false)exit(1);'
       - name: Instalar dependencias
         run: composer install --no-interaction --prefer-dist --no-progress
-      - name: Validar correccion y regresion
+      - name: Validar concurrencia cruzada
         run: |
           set -euo pipefail
-          php "tests/$SCRIPT" | tee /tmp/g17b.log
-          if [ "$SUITE" = concurrencia ]; then
-            for marker in DESPACHO_CONCURRENTE RECEPCION_CONCURRENTE GUARDAS; do grep -Fx "V109G17_${marker}_OK" /tmp/g17b.log; done
-          else
-            for marker in HTTP_DESPACHO HTTP_RECEPCION COMPAT_LOCAL VALIDACION; do grep -Fx "V109G16B_${marker}_OK" /tmp/g17b.log; done
-          fi
-          echo 'Frontend sin delta, DOM acreditado en run 47272130694. No publicacion.'
+          php tests/concurrencia_cruzada_v109g18.php | tee /tmp/g18.log
+          for marker in COMPRA_DESPACHO AISLAMIENTO DEVOLUCION_RECEPCION GUARDAS; do
+            grep -Fx "V109G18_${marker}_OK" /tmp/g18.log
+          done
+          echo 'V109G18_VALIDACION_COMPLETA_OK'
+          echo 'Sin publicacion productiva ni cambios DDL productivos.'

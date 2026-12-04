@@ -388,6 +388,9 @@ config(['traspasos_intersucursal.habilitado'=>false]);
 http16b('POST','/'.$tid.'/recepciones/'.$op.'/confirmar',4,409,$cp);
 check(http16b('GET','/'.$tid,3,200)['escrituras_habilitadas']===false,'Consulta histórica con guarda cerrada');
 echo "V109G16B_HTTP_RECEPCION_OK\n";
+// El flujo HTTP anterior consume la ventana throttle:20,1.
+// Avanzar exclusivamente el reloj del fixture; no desactivar middleware ni modificar límites.
+\Illuminate\Support\Carbon::setTestNow(now()->addSeconds(61));
 // Nuevo caso local: el cambio de etapa no debe romper el contrato existente.
 DB::table('bodegas')->insert(['id'=>3,'activo'=>1,'nombre'=>'Bodega local CI']);
 DB::table('inventario_bodegas_sucursales')->insert(['bodega_id'=>3,'sucursal_id'=>1]);

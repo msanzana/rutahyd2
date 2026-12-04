@@ -78,6 +78,7 @@ final class InventarioOperacionesControlador extends Controller
         $v=$r->validate(['buscar'=>'nullable|string|max:120','page'=>'nullable|integer|min:1']);
         $q=DB::table('kardex as k')->join('productos as p','p.id','=','k.producto_id')->join('bodegas as b','b.id','=','k.bodega_id')
           ->where('k.sucursal_id',$sid)->whereExists(fn($q)=>$q->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','k.bodega_id')->where('bs.sucursal_id',$sid))
+          ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','k.bodega_id')->where(fn($x)=>$x->whereNull('bs.sucursal_id')->orWhere('bs.sucursal_id','<>',$sid)))
           ->where('k.tipo_movimiento',2)->whereIn('k.origen_tipo',['VENTA','NOTA_VENTA','DESPACHO'])
           ->whereNull('k.movimiento_reversado_id')->where('k.cantidad_documento','>',0)
           ->whereRaw('k.cantidad_anterior-k.cantidad_actual=k.cantidad_documento AND k.fisico_anterior-k.fisico_actual=k.cantidad_documento AND k.transito_anterior=k.transito_actual AND k.comprometido_anterior=k.comprometido_actual')
@@ -89,7 +90,7 @@ final class InventarioOperacionesControlador extends Controller
     }
     public function bodegas(Request $r) {
         $sid=$this->contexto($r);
-        return response()->json(DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->where('bs.sucursal_id',$sid)->where('b.activo',1)->orderBy('b.nombre')->get(['b.id','b.nombre']));
+        return response()->json(DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->where('bs.sucursal_id',$sid)->where('b.activo',1)->whereNotExists(fn($q)=>$q->selectRaw('1')->from('inventario_bodegas_sucursales as other')->whereColumn('other.bodega_id','b.id')->where(fn($x)=>$x->whereNull('other.sucursal_id')->orWhere('other.sucursal_id','<>',$sid)))->orderBy('b.nombre')->get(['b.id','b.nombre']));
     }
     public function origen(Request $r,int $id) {
         $sid=$this->contexto($r);$k=$this->original($id,$sid);abort_unless((int)$k->sucursal_id===$sid,404);$this->bodegaContexto((int)$k->bodega_id,$sid);

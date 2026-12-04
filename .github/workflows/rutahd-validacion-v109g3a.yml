@@ -1,4 +1,4 @@
-name: Ruta H&D - Documentos especiales V109G12B
+name: Ruta H&D - Compras multisucursal V109G13
 on:
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ jobs:
         image: mariadb:11.4
         env:
           MARIADB_ROOT_PASSWORD: ci_local
-          MARIADB_DATABASE: rutahyd_v109g12b_ci
+          MARIADB_DATABASE: rutahyd_v109g13_ci
         ports:
           - 3306:3306
         options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
@@ -24,13 +24,13 @@ jobs:
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
-      DB_DATABASE: rutahyd_v109g12b_ci
+      DB_DATABASE: rutahyd_v109g13_ci
       DB_USERNAME: root
       DB_PASSWORD: ci_local
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b3231eca35b41577595856f6097b7ef9a6265317
+          ref: 3e0c00c2e034b1f59978fce13c787c0e3258d5d8
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -40,28 +40,13 @@ jobs:
       - name: Sintaxis y guardas
         run: |
           set -euo pipefail
-          for f in app/Services/DocumentosEspecialesCompra.php app/Http/Controllers/RecepcionesBorradorControlador.php app/Http/Controllers/ConsolidacionesControlador.php app/Http/Controllers/OrdenesCompraControlador.php tests/documentos_especiales_v109g12b.php; do php -l "$f"; done
-          php -r 'foreach (["compras_especiales","recepciones_rechazo","productos_presentaciones","productos_impuestos","compras_unidades"] as $f) {if ((require "config/$f.php")!==["habilitado"=>false])exit(1);} $d=require "config/devoluciones.php"; if($d["escrituras"]!==false)exit(1);'
+          for f in app/Services/ContextoCompras.php app/Services/LectorBaseValorizadaInventario.php app/Http/Controllers/ComprasConsultasControlador.php tests/compras_multisucursal_v109g13.php; do php -l "$f"; done
+          php -r 'foreach (["compras_multisucursal","compras_especiales","recepciones_rechazo","productos_presentaciones","productos_impuestos","compras_unidades"] as $f) {if ((require "config/$f.php")!==["habilitado"=>false])exit(1);} $d=require "config/devoluciones.php"; if($d["escrituras"]!==false)exit(1);'
       - name: Instalar dependencias
         run: composer install --no-interaction --prefer-dist --no-progress
-      - name: Validar documentos y CPP en MariaDB aislada
+      - name: Aislamiento de compras y CPP empresarial en MariaDB local
         run: |
           set -euo pipefail
-          php tests/documentos_especiales_v109g12b.php | tee /tmp/especiales.log
-          for marker in GRATUIDAD GUARDAS_DOCUMENTALES MIXTO CHECK; do grep -Fx "V109G12B_${marker}_OK" /tmp/especiales.log; done
-      - uses: actions/checkout@v4
-        with:
-          repository: msanzana/rutahyd2front
-          ref: cb79f882ccb1fce6855ed15490b3d8f5dee71642
-          path: frontend
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Sintaxis y cache frontend
-        run: |
-          set -euo pipefail
-          node --check frontend/assets/js/compras-consultas-v66.js
-          grep -F 'compras-consultas-v66.js?v=20261204-v109g12b' frontend/index.html
-          echo V109G12B_SINTAXIS_FRONT_OK
-          echo 'Politica candidata interna; no certificacion tributaria, cuarentena ni publicacion.'
+          php tests/compras_multisucursal_v109g13.php | tee /tmp/multisucursal.log
+          for marker in CONTEXTO CPP_GLOBAL AISLAMIENTO GUARDAS; do grep -Fx "V109G13_${marker}_OK" /tmp/multisucursal.log; done
+          echo 'Prueba compras en dos sucursales, no aislamiento completo de todas las rutas, ni concurrencia, ni publicacion.'

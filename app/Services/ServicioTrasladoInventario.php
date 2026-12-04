@@ -36,6 +36,7 @@ final class ServicioTrasladoInventario
                 $vistos[$presentacionId]=true;
                 $p=$this->presentaciones->buscar($presentacionId);
                 if(!$p || !$p->activo)throw ValidationException::withMessages(['detalles'=>'Presentación no disponible']);
+                (new PresentacionPrincipalLegada())->acreditar((int)$p->producto_id,$presentacionId);
                 // Orden único de bloqueo: id de presentación, luego id de bodega.
                 $bloqueados=[];
                 foreach($bodegas as $b)$bloqueados[$b]=(float)$this->saldos->cantidadBloqueada($b,$presentacionId);

@@ -170,7 +170,9 @@ final class ProductoComercialControlador extends Controller
                 }
             });
         }
-        $presentacionFiltros=['presentacion','precio_min','precio_max','iva','unidades_min','unidades_max'];
+        $presentacionFiltros=['presentacion','unidades_min','unidades_max'];
+        // Nombre y factor pueden buscar cualquier formato comercial. Precio e IVA
+        // corresponden exclusivamente a la presentación técnica principal.
         if(array_intersect($presentacionFiltros,array_keys($datos))){
             $q->whereExists(function($sub)use($datos){
                 $sub->selectRaw('1')->from('presentaciones_productos as pp')
@@ -178,13 +180,21 @@ final class ProductoComercialControlador extends Controller
                 if(isset($datos['presentacion'])&&trim((string)$datos['presentacion'])!==''){
                     $sub->where('pp.nombre','like','%'.trim((string)$datos['presentacion']).'%');
                 }
+                foreach(['unidades_min'=>'>=','unidades_max'=>'<='] as $campo=>$op){
+                    if(isset($datos[$campo]))$sub->where('pp.unidades_por_envase',$op,$datos[$campo]);
+                }
+            });
+        }
+        if(array_intersect(['precio_min','precio_max','iva'],array_keys($datos))){
+            $q->whereExists(function($sub)use($datos){
+                $sub->selectRaw('1')->from('presentaciones_productos as pp')
+                    ->whereColumn('pp.producto_id','productos.id')
+                    ->whereNotExists(fn($p)=>$p->selectRaw('1')->from('presentaciones_productos as anterior')
+                        ->whereColumn('anterior.producto_id','pp.producto_id')->whereColumn('anterior.id','<','pp.id'));
                 foreach(['precio_min'=>'>=','precio_max'=>'<='] as $campo=>$op){
                     if(isset($datos[$campo]))$sub->where('pp.precio_neto',$op,$datos[$campo]);
                 }
                 if(isset($datos['iva']))$sub->where('pp.tasa_iva',$datos['iva']);
-                foreach(['unidades_min'=>'>=','unidades_max'=>'<='] as $campo=>$op){
-                    if(isset($datos[$campo]))$sub->where('pp.unidades_por_envase',$op,$datos[$campo]);
-                }
             });
         }
         // Ordenar ANTES de paginar. Solo campos permitidos, no SQL dinámico del cliente.

@@ -31,7 +31,7 @@ final class LectorBaseValorizadaInventario
             foreach($stocks as $stock){
                 $mapping=DB::table('inventario_bodegas_sucursales as bs')
                     ->join('sucursales as sc','sc.id','=','bs.sucursal_id')
-                    ->where('bs.bodega_id',$stock->bodega_id)->get(['bs.sucursal_id']);
+                    ->where('bs.bodega_id',$stock->bodega_id)->lockForUpdate()->get(['bs.sucursal_id']);
                 abort_unless($mapping->count()===1,409,'Saldo de inventario sin atribución única de sucursal.');
             }
         }
@@ -42,7 +42,7 @@ final class LectorBaseValorizadaInventario
             abort_unless($l->modalidad==='DESPACHO_RECEPCION'&&in_array($l->estado,['DESPACHADO','PARCIAL'],true)&&(int)$l->sucursal_origen_id>0&&(int)$l->sucursal_destino_id>0,409,'Traspaso pendiente sin cabecera válida.');
             if(config('compras_multisucursal.habilitado')===true){
                 foreach([[$l->bodega_origen_id,$l->sucursal_origen_id],[$l->bodega_destino_id,$l->sucursal_destino_id]] as [$bid,$sid]){
-                    abort_unless(DB::table('inventario_bodegas_sucursales')->where('bodega_id',$bid)->where('sucursal_id',$sid)->exists(),409,'Tránsito interno sin atribución de sucursal.');
+                    abort_unless(DB::table('inventario_bodegas_sucursales')->where('bodega_id',$bid)->where('sucursal_id',$sid)->lockForUpdate()->first(),409,'Tránsito interno sin atribución de sucursal.');
                 }
             }
             $ops=DB::table('inventario_traspasos_operaciones as x')->join('inventario_operaciones as o','o.id','=','x.operacion_id')->join('estados as e','e.id','=','o.estado_id')

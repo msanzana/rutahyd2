@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use App\Services\GestionListasPrecios;
 use App\Services\ImpuestosProducto;
+use App\Services\PresentacionesComercialesProducto;
+use Brick\Math\BigDecimal;
 
 /**
  * CRUD productivo: producto + clasificación + presentación de venta.
@@ -263,6 +265,7 @@ final class ProductoComercialControlador extends Controller
                 $id=$data['clasificacion'][$key]??null;
                 $names[$key]=$id===null?null:$namesById->get($id);
             }
+            if(PresentacionesComercialesProducto::habilitado())$data['presentacionesComerciales']=$presentaciones->get($p->id,collect())->map(fn($v)=>['id'=>(int)$v->id,'nombre'=>$v->nombre,'factor'=>(string)$v->unidades_por_envase,'activo'=>(bool)$v->activo])->values()->all();
             $data['clasificacionNombres']=$names;
             $data['precios']=$precios->get($p->id,collect())->values()->all();
             $data['codigosVenta']=$barcodes->get($p->id,collect())->values()->all();
@@ -273,6 +276,7 @@ final class ProductoComercialControlador extends Controller
         });
         $respuesta=$paginado->toArray();
         $respuesta['filtros_aplicados']=true;
+        $respuesta['presentacionesConfigurables']=PresentacionesComercialesProducto::habilitado();
         $respuesta['impuestosConfigurables']=ImpuestosProducto::habilitado();
         if(ImpuestosProducto::habilitado())$respuesta['catalogoImpuestos']=(new ImpuestosProducto())->catalogo();
         return response()->json($respuesta);
@@ -365,6 +369,8 @@ final class ProductoComercialControlador extends Controller
                 ? null : DB::table($config[0])->where('id',$valor)->value('nombre');
         }
         $data['totalPresentaciones']=$presentaciones->count();
+        $data['presentacionesConfigurables']=PresentacionesComercialesProducto::habilitado();
+        if(PresentacionesComercialesProducto::habilitado())$data['presentacionesComerciales']=$presentaciones->map(fn($v)=>['id'=>(int)$v->id,'nombre'=>$v->nombre,'factor'=>(string)$v->unidades_por_envase,'activo'=>(bool)$v->activo])->values()->all();
         $data['impuestosConfigurables']=ImpuestosProducto::habilitado();
         if(ImpuestosProducto::habilitado()){
             $taxes=new ImpuestosProducto();
@@ -412,6 +418,12 @@ final class ProductoComercialControlador extends Controller
             'precios.*.precioVenta'=>['sometimes','nullable','numeric','min:0','max:99999999999'],
             'precios.*.margenPorcentaje'=>['sometimes','nullable','numeric','min:0','max:999999'],
             'precios.*.activo'=>['sometimes','boolean'],
+            'presentacionesComerciales'=>['sometimes','array','max:50'],
+            'presentacionesComerciales.*'=>['required','array:id,nombre,factor,activo'],
+            'presentacionesComerciales.*.id'=>['sometimes','integer','min:1','distinct'],
+            'presentacionesComerciales.*.nombre'=>['required','string','max:150'],
+            'presentacionesComerciales.*.factor'=>['required','regex:/^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,3})?$/D'],
+            'presentacionesComerciales.*.activo'=>['required','boolean'],
             'impuestoIds'=>['sometimes','array','max:50'],
             'impuestoIds.*'=>['required','integer','min:1','distinct'],
             'codigosVenta'=>['sometimes','array','max:100'],
@@ -472,6 +484,16 @@ final class ProductoComercialControlador extends Controller
             }
 
             if (isset($datos['presentacion'])) {
+                if(!$nuevo&&PresentacionesComercialesProducto::habilitado()){
+                    $principalActual=DB::table('presentaciones_productos')->where('producto_id',$id)->orderBy('id')->lockForUpdate()->first();
+                    if($principalActual){
+                        $payload=$datos['presentacion'];
+                        abort_unless((int)($payload['id']??$principalActual->id)===(int)$principalActual->id,422,'No se puede sustituir la presentación principal.');
+                        abort_unless(trim((string)$payload['nombre'])===$principalActual->nombre&&BigDecimal::of((string)$payload['unidadesPorEnvase'])->isEqualTo((string)$principalActual->unidades_por_envase),422,'No se puede reinterpretar la presentación principal.');
+                        $taxActual=$codigoTributario??DB::table('condiciones_tributarias')->where('id',$actual?->condicion_tributaria_id)->value('codigo');
+                        abort_if(DB::table('presentaciones_productos')->where('producto_id',$id)->count()>1 && !BigDecimal::of((string)$principalActual->tasa_iva)->isEqualTo($taxActual==='EXENTO'?0:19),422,'Cambio tributario de varias presentaciones requiere revisión.');
+                    }
+                }
                 $p=$datos['presentacion'];
                 $presentacionId=$p['id']??null;
                 if ($nuevo) abort_if($presentacionId!==null,422,'Presentación de otro producto');
@@ -518,6 +540,9 @@ final class ProductoComercialControlador extends Controller
                 // No cambiar silenciosamente IVA en ventas ni en presentaciones históricas.
                 $presentaciones=DB::table('presentaciones_productos')->where('producto_id',$id)->count();
                 abort_if($presentaciones>0,422,'Edita también la presentación al cambiar clasificación tributaria');
+            }
+            if(array_key_exists('presentacionesComerciales',$datos)){
+                (new PresentacionesComercialesProducto())->guardarAdicionales($id,$datos['presentacionesComerciales']);
             }
             if(array_key_exists('impuestoIds',$datos)){
                 (new ImpuestosProducto())->sincronizar($id,$datos['impuestoIds']);
@@ -573,6 +598,7 @@ final class ProductoComercialControlador extends Controller
             $principal=DB::table('presentaciones_productos')->where('producto_id',$id)->orderBy('id')->first();
             $res=$this->resultado($producto,$principal,true);
             $res['codigosVenta']=$this->codigosVenta($id);
+            if(PresentacionesComercialesProducto::habilitado())$res['presentacionesComerciales']=(new PresentacionesComercialesProducto())->porProductos([$id])->get($id,collect())->map(fn($v)=>['id'=>(int)$v->id,'nombre'=>$v->nombre,'factor'=>(string)$v->unidades_por_envase,'activo'=>(bool)$v->activo])->values()->all();
             if(ImpuestosProducto::habilitado())$res['impuestos']=(new ImpuestosProducto())->porProductos([$id])->get($id,collect())->values()->all();
             return $res;
         });

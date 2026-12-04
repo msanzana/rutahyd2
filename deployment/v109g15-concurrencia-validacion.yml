@@ -1,0 +1,53 @@
+name: Ruta H&D - Concurrencia y HTTP V109G15
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: rutahyd_v109g15_ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: rutahyd_v109g15_ci
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: db3f1faf7c147607e0dfc8d7a6720a4682c55393
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Sintaxis y guardas
+        run: |
+          set -euo pipefail
+          php -l tests/cierre_concurrencia_v109g15.php
+          php -r 'foreach (["compras_multisucursal","compras_especiales","recepciones_rechazo","productos_presentaciones","productos_impuestos","compras_unidades"] as $f) {if ((require "config/$f.php")!==["habilitado"=>false])exit(1);} $d=require "config/devoluciones.php"; if($d["escrituras"]!==false)exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Concurrencia real en MariaDB y autorizacion HTTP
+        run: |
+          set -euo pipefail
+          php tests/cierre_concurrencia_v109g15.php | tee /tmp/g15.log
+          for marker in CONCURRENCIA_CPP IDEMPOTENCIA TRASPASO_GUARDA HTTP_ACL VALIDACION; do grep -Fx "V109G15_${marker}_OK" /tmp/g15.log; done
+          echo 'Compras concurrentes y HTTP aislados; traspaso entre sucursales sigue bloqueado. No publicacion.'

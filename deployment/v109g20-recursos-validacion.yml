@@ -1,0 +1,59 @@
+name: Ruta H&D - Recursos aislados V109G20
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: rutahyd_v109g20_ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: rutahyd_v109g20_ci
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+      SCRIPT: recursos_aislados_v109g20.php
+      MARKERS: V109G20_RECURSOS_AISLADOS_OK V109G20_LEGADO_CERRADO_OK V109G20_GUARDAS_OK
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 89e43d022097cb1bc1f93cd5b0cd81bca334cc76
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Sintaxis y guardas
+        run: |
+          set -euo pipefail
+          php -l app/Http/Controllers/RecursoControlador.php
+          php -l "tests/$SCRIPT"
+          php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; $d=require "config/devoluciones.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false||$d["escrituras"]!==false)exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validar aislamiento de recursos
+        run: |
+          set -euo pipefail
+          php "tests/$SCRIPT" | tee /tmp/g20.log
+          for marker in $MARKERS; do
+            grep -Fx "$marker" /tmp/g20.log
+          done
+          echo 'V109G20_SUITE_OK'
+          echo 'Sin publicacion productiva ni cambios DDL productivos.'

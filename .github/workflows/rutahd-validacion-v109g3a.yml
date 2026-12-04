@@ -1,4 +1,4 @@
-name: Ruta H&D - API e interfaz traspasos V109G16B
+name: Ruta H&D - API e interfaz traspasos V109G16B2
 on:
   workflow_dispatch:
 permissions:
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e1de4d4a54549627c81125d016a128a8f9dc7f73
+          ref: c92336967738019a52137203a4d464639b59f336
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:

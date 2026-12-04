@@ -1,0 +1,54 @@
+name: Ruta H&D - Modelo presentaciones V109G11D
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: rutahyd_v109g11d_ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: rutahyd_v109g11d_ci
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c8ffe60378bf26b9bc076db35c26467c41c78c42
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Sintaxis y guardas cerradas
+        run: |
+          php -l tests/presentaciones_proveedores_v109g11d.php
+          php -r '$c=require "config/productos_impuestos.php"; if($c!==["habilitado"=>false])exit(1);'
+          php -r '$c=require "config/compras_unidades.php"; if($c!==["habilitado"=>false])exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validar DDL52 en MariaDB aislada
+        run: |
+          set -euo pipefail
+          php tests/presentaciones_proveedores_v109g11d.php | tee /tmp/presentaciones.log
+          grep -Fx V109G11D_DDL52_OK /tmp/presentaciones.log
+          grep -Fx V109G11D_INTEGRIDAD_OK /tmp/presentaciones.log
+          grep -Fx V109G11D_PREFERENCIA_OK /tmp/presentaciones.log
+          echo 'Validacion de modelo, no CRUD ni publicacion productiva.'

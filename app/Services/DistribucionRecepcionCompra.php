@@ -17,7 +17,7 @@ final class DistribucionRecepcionCompra
         $r=BigDecimal::of($recibida);
         $raw=$entrada['cantidad_rechazada']??($prev->cantidad_rechazada??'0');
         $q=BigDecimal::of((string)$raw);
-        $motivo=trim((string)($entrada['motivo_rechazo']??($prev->motivo_rechazo??'')));
+        $motivo=trim((string)(array_key_exists('motivo_rechazo',$entrada)?$entrada['motivo_rechazo']:($prev->motivo_rechazo??'')));
         abort_unless(!$r->isNegative()&&!$q->isNegative()&&$q->isLessThanOrEqualTo($r),422,'El rechazo no puede superar la cantidad recibida.');
         if($q->isPositive()){
             abort_unless(self::habilitado(),409,'Rechazos de recepción no habilitados.');

@@ -1,0 +1,86 @@
+name: Ruta H&D - Ajustes aislados V109G21
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db: rutahyd_v109g21_ci
+            script: ajustes_aislados_v109g21.php
+            markers: V109G21_AJUSTES_AISLADOS_OK V109G21_ADJUNTOS_OK V109G21_GUARDAS_OK
+          - db: rutahyd_v109a_ci
+            script: inventario_v109a.php
+            markers: V109A_MOTOR_OK
+          - db: rutahyd_v109b3_ci
+            script: ajustes_generales_v109b3.php
+            markers: V109B3_CONFIRMACION_OK
+          - db: rutahyd_v109f3_ci
+            script: mermas_v109f3.php
+            markers: V109F3_MERMAS_OK
+          - db: rutahyd_v109f4a_ci
+            script: perdidas_especiales_v109f4a.php
+            markers: V109F4A_PERDIDAS_OK
+          - db: rutahyd_v109f5_ci
+            script: recuperacion_perdida_v109f5.php
+            markers: V109F5_RECUPERACION_OK
+          - db: rutahyd_v109g18_ci
+            script: concurrencia_cruzada_v109g18.php
+            markers: V109G18_COMPRA_DESPACHO_OK V109G18_AISLAMIENTO_OK V109G18_DEVOLUCION_RECEPCION_OK V109G18B_CPP_CAMBIADO_OK V109G18_GUARDAS_OK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: ${{ matrix.db }}
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: ${{ matrix.db }}
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+      SCRIPT: ${{ matrix.script }}
+      MARKERS: ${{ matrix.markers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 82685e62ef76069371de7ef83583e1bb72bcb4a9
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Sintaxis y guardas
+        run: |
+          set -euo pipefail
+          php -l app/Services/AlcanceAjusteInventario.php
+          php -l app/Http/Controllers/AjustesGeneralesControlador.php
+          php -l app/Http/Controllers/InventarioOperacionesControlador.php
+          php -l "tests/$SCRIPT"
+          php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; $d=require "config/devoluciones.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false||$d["escrituras"]!==false)exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validar ajustes y regresiones
+        run: |
+          set -euo pipefail
+          php "tests/$SCRIPT" | tee /tmp/g21.log
+          for marker in $MARKERS; do
+            grep -Fx "$marker" /tmp/g21.log
+          done
+          echo 'V109G21_SUITE_OK'
+          echo 'Sin publicacion productiva ni cambios DDL productivos.'

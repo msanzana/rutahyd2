@@ -22,6 +22,13 @@ final class ContextoCompras
             $all=$q->get();
             abort_unless($all->count()===1&&(int)$all[0]->activo===1,409,'Compras aún requiere una única sucursal activa hasta completar la integración.');
         }
+        // Mantener orden de bloqueos de ContextoSucursalControlador: sucursal, usuario, token, contexto.
+        $hint=DB::table('sesiones_sucursales')->where('token_acceso_id',$tid)->first();
+        abort_unless($hint&&(int)$hint->sucursal_id>0,409,'Cierra sesión e ingresa seleccionando tu sucursal.');
+        $sq=DB::table('sucursales')->where('id',$hint->sucursal_id)->where('activo',1);
+        if($bloquear)$sq->lockForUpdate();
+        $s=$sq->first();
+        abort_unless($s&&($multi||(int)$s->id===(int)$all[0]->id),409,'La sucursal de la sesión no está disponible.');
         $uq=DB::table('usuarios as u')->join('roles as r','r.id','=','u.rol_id')->where('u.id',$uid)->where('u.activo',1)->select('u.id','r.codigo as rol');
         if($bloquear)$uq->lockForUpdate();
         $u=$uq->first();
@@ -32,11 +39,7 @@ final class ContextoCompras
         $cq=DB::table('sesiones_sucursales')->where('token_acceso_id',$tid);
         if($bloquear)$cq->lockForUpdate();
         $ctx=$cq->first();
-        abort_unless($ctx&&(int)$ctx->sucursal_id>0,409,'Cierra sesión e ingresa seleccionando tu sucursal.');
-        $sq=DB::table('sucursales')->where('id',$ctx->sucursal_id)->where('activo',1);
-        if($bloquear)$sq->lockForUpdate();
-        $s=$sq->first();
-        abort_unless($s&&($multi||(int)$s->id===(int)$all[0]->id),409,'La sucursal de la sesión no está disponible.');
+        abort_unless($ctx&&(int)$ctx->sucursal_id===(int)$s->id,409,'El contexto de la sesión cambió. Vuelva a iniciar la operación.');
         if($u->rol!=='administrador'){
             $aq=DB::table('usuarios_sucursales')->where('usuario_id',$uid)->where('sucursal_id',$s->id)->where('activo',1);
             if($bloquear)$aq->lockForUpdate();

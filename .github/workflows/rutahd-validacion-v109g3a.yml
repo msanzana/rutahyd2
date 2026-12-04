@@ -1,20 +1,10 @@
-name: Ruta H&D - Cierre tecnico integrado V109G14
+name: Ruta H&D - Concurrencia y HTTP V109G15
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   validar:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: maestros
-            db: rutahyd_v109g14_ci
-            script: cierre_maestros_v109g14.php
-          - suite: compras
-            db: rutahyd_v109g14integral_ci
-            script: cierre_compras_v109g14.php
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -22,7 +12,7 @@ jobs:
         image: mariadb:11.4
         env:
           MARIADB_ROOT_PASSWORD: ci_local
-          MARIADB_DATABASE: ${{ matrix.db }}
+          MARIADB_DATABASE: rutahyd_v109g15_ci
         ports:
           - 3306:3306
         options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
@@ -31,18 +21,17 @@ jobs:
       APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       CACHE_STORE: array
       SESSION_DRIVER: array
+      MAIL_MAILER: log
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
-      DB_DATABASE: ${{ matrix.db }}
+      DB_DATABASE: rutahyd_v109g15_ci
       DB_USERNAME: root
       DB_PASSWORD: ci_local
-      SUITE: ${{ matrix.suite }}
-      SCRIPT: ${{ matrix.script }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 83daa5e876fcd592ab907ccfffb47aea09c9de57
+          ref: db3f1faf7c147607e0dfc8d7a6720a4682c55393
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -52,48 +41,13 @@ jobs:
       - name: Sintaxis y guardas
         run: |
           set -euo pipefail
-          for f in app/Services/PresentacionPrincipalLegada.php app/Services/ServicioNotaVenta.php app/Services/ServicioTrasladoInventario.php app/Http/Controllers/ProductoComercialControlador.php "tests/$SCRIPT"; do php -l "$f"; done
+          php -l tests/cierre_concurrencia_v109g15.php
           php -r 'foreach (["compras_multisucursal","compras_especiales","recepciones_rechazo","productos_presentaciones","productos_impuestos","compras_unidades"] as $f) {if ((require "config/$f.php")!==["habilitado"=>false])exit(1);} $d=require "config/devoluciones.php"; if($d["escrituras"]!==false)exit(1);'
       - name: Instalar dependencias
         run: composer install --no-interaction --prefer-dist --no-progress
-      - name: Pruebas integradas nuevas
+      - name: Concurrencia real en MariaDB y autorizacion HTTP
         run: |
           set -euo pipefail
-          php "tests/$SCRIPT" | tee /tmp/g14.log
-          if [ "$SUITE" = maestros ]; then
-            for marker in PRESENTACION_LEGADA MAESTROS_INTEGRADOS GUARDAS; do grep -Fx "V109G14_${marker}_OK" /tmp/g14.log; done
-          else
-            for marker in COMERCIAL_RECHAZO_MULTISUCURSAL CUPO_AISLADO INTEGRAL; do grep -Fx "V109G14_${marker}_OK" /tmp/g14.log; done
-          fi
-      - name: Inventario de lectores de presentaciones para revision
-        if: matrix.suite == 'maestros'
-        run: |
-          set -euo pipefail
-          mkdir -p /tmp/revision
-          grep -RnE 'presentaciones_productos|RepositorioPresentacionProducto|PresentacionProducto::|saldos_inventario' app routes > /tmp/revision/lectores.txt
-          grep -F 'PresentacionPrincipalLegada' app/Services/ServicioNotaVenta.php app/Services/ServicioTrasladoInventario.php
-      - uses: actions/upload-artifact@v4
-        if: matrix.suite == 'maestros'
-        with:
-          name: inventario-lectores-v109g14
-          path: /tmp/revision/lectores.txt
-          retention-days: 7
-      - uses: actions/checkout@v4
-        if: matrix.suite == 'compras'
-        with:
-          repository: msanzana/rutahyd2front
-          ref: 5608ee5e5e926c7b3c1810e653d8cf422699d1c6
-          path: frontend
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        if: matrix.suite == 'compras'
-        with:
-          node-version: '22'
-      - name: Sintaxis frontend candidato
-        if: matrix.suite == 'compras'
-        run: |
-          set -euo pipefail
-          for f in productos-remotos proveedores-productos catalogos-api ordenes-compra-v55 unidades-compra-v109g11 compras-consultas-v66; do node --check "frontend/assets/js/$f.js"; done
-          grep -F 'compras-consultas-v66.js?v=20261204-v109g14' frontend/index.html
-          echo V109G14_SINTAXIS_FRONT_OK
-          echo 'No prueba HTTP/DOM ni concurrencia ni publicacion.'
+          php tests/cierre_concurrencia_v109g15.php | tee /tmp/g15.log
+          for marker in CONCURRENCIA_CPP IDEMPOTENCIA TRASPASO_GUARDA HTTP_ACL VALIDACION; do grep -Fx "V109G15_${marker}_OK" /tmp/g15.log; done
+          echo 'Compras concurrentes y HTTP aislados; traspaso entre sucursales sigue bloqueado. No publicacion.'

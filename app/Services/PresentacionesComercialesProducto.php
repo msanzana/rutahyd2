@@ -72,6 +72,44 @@ final class PresentacionesComercialesProducto
                 'p.nombre','p.unidades_por_envase','p.activo as presentacion_activa'])->groupBy('producto_proveedor_id');
     }
 
+    /** Opciones activas del proveedor; sin contrato configurado solo unidad base. */
+    public function opcionesCompra(int $proveedorId,array $ids): array
+    {
+        if(!self::habilitado()||!$ids)return [];
+        $out=[];
+        $rows=DB::table('productos_proveedores_presentaciones as v')
+            ->join('productos_proveedores as pp','pp.id','=','v.producto_proveedor_id')
+            ->join('presentaciones_productos as p','p.id','=','v.presentacion_id')
+            ->join('productos as prod','prod.id','=','pp.producto_id')
+            ->join('proveedores as prov','prov.id','=','pp.proveedor_id')
+            ->where('pp.proveedor_id',$proveedorId)->whereIn('pp.producto_id',$ids)
+            ->whereColumn('v.producto_id','pp.producto_id')->whereColumn('p.producto_id','pp.producto_id')
+            ->where('pp.activo',1)->where('v.activo',1)->where('p.activo',1)
+            ->where('prod.activo',1)->where('prov.activo',1)->where('p.unidades_por_envase','>',0)
+            ->orderByDesc('v.preferente')->orderBy('p.id')
+            ->get(['p.id','p.producto_id','p.nombre','p.unidades_por_envase','v.codigo_comercial','v.preferente']);
+        foreach($rows as $p)$out[(int)$p->producto_id][]=[
+            'id'=>(string)$p->id,'nombre'=>(string)$p->nombre,'factor'=>(string)$p->unidades_por_envase,
+            'codigo_comercial'=>$p->codigo_comercial,'preferente'=>(bool)$p->preferente
+        ];
+        return $out;
+    }
+
+    /** Revalidar una selección nueva. El histórico ya acreditado no se reinterpreta. */
+    public function acreditarSeleccionCompra(int $proveedorId,int $productoId,int $presentacionId): void
+    {
+        if(!self::habilitado())return;
+        $q=DB::table('productos_proveedores')->where('proveedor_id',$proveedorId)
+            ->where('producto_id',$productoId)->where('activo',1);
+        if(DB::transactionLevel()>0)$q->lockForUpdate();
+        $v=$q->first();
+        abort_unless($v,422,'El producto no pertenece al proveedor activo.');
+        $query=DB::table('productos_proveedores_presentaciones')->where('producto_proveedor_id',$v->id)
+            ->where('producto_id',$productoId)->where('presentacion_id',$presentacionId)->where('activo',1);
+        if(DB::transactionLevel()>0)$query->lockForUpdate();
+        abort_unless($query->first(),422,'Presentación no asociada al proveedor.');
+    }
+
     /** Reemplaza selección activa de un contrato, sin borrar sus vínculos históricos. */
     public function sincronizarVinculo(int $id,array $filas): void
     {

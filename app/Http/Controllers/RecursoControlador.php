@@ -59,6 +59,23 @@ final class RecursoControlador extends Controller
         return new $clase();
     }
 
+
+    /** No permitir que la API genérica eluda el contexto de las consultas especializadas. */
+    private function consulta(Request $r,string $recurso,\Illuminate\Database\Eloquent\Model $modelo)
+    {
+        $q=$modelo->newQuery();
+        if(!in_array($recurso,['bodegas','ordenes_compra','detalles_ordenes_compra','movimientos_inventario','guias_despacho','detalles_guias_despacho'],true))return $q;
+        $sid=(int)app(\App\Services\ContextoCompras::class)->resolver($r)->id;
+        $table=$modelo->getTable();
+        if($recurso==='ordenes_compra')return $q->where($table.'.sucursal_id',$sid);
+        if($recurso==='detalles_ordenes_compra')return $q->whereExists(fn($x)=>$x->selectRaw('1')->from('ordenes_compra as oc')->whereColumn('oc.id',$table.'.orden_compra_id')->where('oc.sucursal_id',$sid));
+        if($recurso==='bodegas')return $q->whereExists(fn($x)=>$x->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id',$table.'.id')->where('bs.sucursal_id',$sid))
+            ->whereNotExists(fn($x)=>$x->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id',$table.'.id')->where('bs.sucursal_id','<>',$sid));
+        // Estos históricos no tienen contrato multisucursal acreditado. Conservar consulta de sucursal única.
+        abort_unless(config('compras_multisucursal.habilitado')!==true,409,'Consulta histórica aún no habilitada para múltiples sucursales.');
+        return $q;
+    }
+
     public function tiposJuridicosClientes(Request $solicitud)
     {
         $this->obtener($solicitud,'clientes');
@@ -147,7 +164,7 @@ final class RecursoControlador extends Controller
             'filtros'=>['sometimes','array','max:5'],
             'buscar'=>['sometimes','nullable','string','max:120'],
         ]);
-        $q=$modelo->newQuery();
+        $q=$this->consulta($solicitud,$recurso,$modelo);
         foreach(($datos['filtros']??[]) as $campo=>$valor) {
             abort_unless(in_array($campo,$modelo->getFillable(),true),422,'Filtro no permitido');
             abort_unless(is_scalar($valor) && strlen((string)$valor)<=190,422,'Valor de filtro inválido');
@@ -203,7 +220,7 @@ final class RecursoControlador extends Controller
     public function ver(Request $solicitud,string $recurso,int $id)
     {
         $modelo=$this->obtener($solicitud,$recurso);
-        $registro=$modelo->newQuery()->find($id);
+        $registro=$this->consulta($solicitud,$recurso,$modelo)->find($id);
         abort_unless($registro,404);
         if(in_array($recurso,['clientes','proveedores'],true)&&$registro->ciudad_id){
             $place=DB::table('ciudades as ci')

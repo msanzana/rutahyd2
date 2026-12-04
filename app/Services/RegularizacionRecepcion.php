@@ -45,7 +45,7 @@ final class RegularizacionRecepcion
                     else $type='AVISO_COMERCIAL';
                 }
             }
-            $groups[$r['id'].':'.$type][]=['r'=>$r,'type'=>$type,'diff'=>$d,'descripcion'=>mb_substr((string)($line?->descripcion??'Diferencia documental o comercial'),0,255),'cost'=>$cost,'net'=>$net,'ex'=>$ex,'iva'=>$iva];
+            $groups[$r['id'].':'.$type][]=['r'=>$r,'type'=>$type,'diff'=>$d,'descripcion'=>mb_substr((string)($line?->descripcion??'Diferencia documental o comercial'),0,255),'motivo_rechazo'=>$line?->motivo_rechazo??null,'cost'=>$cost,'net'=>$net,'ex'=>$ex,'iva'=>$iva];
         }
         // Saldo OC no es deuda tributaria. No imputar diferencias de orden a una factura.
         // Si no hay diferencias de recepción, el cierre incompleto sigue bloqueado.
@@ -66,7 +66,7 @@ final class RegularizacionRecepcion
             $total=$net->plus($ex)->plus($iva);$token=(string)Str::uuid();
             $id=DB::table('solicitudes_regularizacion')->insertGetId(['numero_interno'=>'TMP-'.$token,'recepcion_consolidada_id'=>$c->id,'recepcion_id'=>$r['id'],'compra_id'=>$r['compra_id'],'proveedor_id'=>$c->proveedor_id,'tipo_solicitud'=>$type,'tipo_documento_solicitado_id'=>$docid,'estado'=>'PENDIENTE','motivo'=>$motivo,'monto_neto'=>$this->money($net),'monto_exento'=>$this->money($ex),'monto_iva'=>$this->money($iva),'otros_impuestos'=>0,'monto_total'=>$this->money($total),'token_idempotencia'=>$token,'creado_por'=>$user]);
             $num='SOL-'.str_pad((string)$id,8,'0',STR_PAD_LEFT);DB::table('solicitudes_regularizacion')->where('id',$id)->update(['numero_interno'=>$num]);
-            foreach($items as $i=>$it){$d=$it['diff'];DB::table('solicitudes_regularizacion_detalle')->insert(['solicitud_id'=>$id,'recepcion_diferencia_id'=>$d->id,'recepcion_detalle_id'=>$d->recepcion_detalle_id,'producto_id'=>$d->producto_id,'numero_linea'=>$i+1,'descripcion'=>$it['descripcion'],'tipo_diferencia'=>$d->tipo_diferencia,'cantidad_documentada'=>$d->cantidad_documentada,'cantidad_recibida'=>$d->cantidad_contada,'cantidad_diferencia'=>$d->cantidad_diferencia,'costo_unitario_neto'=>$this->money($it['cost']),'monto_neto'=>$this->money($it['net']),'monto_exento'=>$this->money($it['ex']),'monto_iva'=>$this->money($it['iva']),'otros_impuestos'=>0,'monto_total'=>$this->money($it['net']->plus($it['ex'])->plus($it['iva'])),'observaciones'=>$d->motivo]);}
+            foreach($items as $i=>$it){$d=$it['diff'];DB::table('solicitudes_regularizacion_detalle')->insert(['solicitud_id'=>$id,'recepcion_diferencia_id'=>$d->id,'recepcion_detalle_id'=>$d->recepcion_detalle_id,'producto_id'=>$d->producto_id,'numero_linea'=>$i+1,'descripcion'=>$it['descripcion'],'tipo_diferencia'=>$d->tipo_diferencia,'cantidad_documentada'=>$d->cantidad_documentada,'cantidad_recibida'=>$d->cantidad_contada,'cantidad_diferencia'=>$d->cantidad_diferencia,'costo_unitario_neto'=>$this->money($it['cost']),'monto_neto'=>$this->money($it['net']),'monto_exento'=>$this->money($it['ex']),'monto_iva'=>$this->money($it['iva']),'otros_impuestos'=>0,'monto_total'=>$this->money($it['net']->plus($it['ex'])->plus($it['iva'])),'observaciones'=>$d->motivo.($d->motivo===DistribucionRecepcionCompra::RECHAZO?' Motivo informado: '.(string)($it['motivo_rechazo']??''):'')]);}
             $label=match($type){'NC'=>'Solicitud de nota de crédito','ND'=>'Solicitud de revisión para nota de débito',default=>'Aviso comercial'};
             $subject=$label.' '.$num.' | Ruta H&D';
             $esc=fn($s)=>htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');

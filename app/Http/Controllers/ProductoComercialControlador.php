@@ -484,7 +484,7 @@ final class ProductoComercialControlador extends Controller
             }
 
             if (isset($datos['presentacion'])) {
-                if(!$nuevo&&PresentacionesComercialesProducto::habilitado()){
+                if(!$nuevo&&(PresentacionesComercialesProducto::habilitado()||DB::table('presentaciones_productos')->where('producto_id',$id)->count()>1)){
                     $principalActual=DB::table('presentaciones_productos')->where('producto_id',$id)->orderBy('id')->lockForUpdate()->first();
                     if($principalActual){
                         $payload=$datos['presentacion'];

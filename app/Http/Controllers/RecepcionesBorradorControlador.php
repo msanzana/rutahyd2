@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Brick\Math\BigDecimal;
 use App\Services\UnidadComercialCompra;
+use App\Services\DistribucionRecepcionCompra;
 use App\Services\PresentacionesComercialesProducto;
 use Brick\Math\RoundingMode;
 use Illuminate\Http\Request;
@@ -86,6 +87,9 @@ final class RecepcionesBorradorControlador
           'detalles.*.cantidad_recibida'=>['required','regex:/^(?:0|[1-9]\d{0,5})(?:\.\d{1,3})?$/D'],
           'detalles.*.costo_unitario_neto'=>['required','regex:/^(?:0|[1-9]\d{0,6})(?:\.\d{1,4})?$/D'],
           'detalles.*.confirmar_cero'=>'required|boolean',
+          'detalles.*.cantidad_rechazada'=>['sometimes','regex:/^(?:0|[1-9]\d{0,5})(?:\.\d{1,3})?$/D'],
+          'detalles.*.motivo_rechazo'=>'sometimes|nullable|string|max:500',
+          'detalles.*.rechazo_entregado'=>'sometimes|boolean',
           'detalles.*.unidad_comercial'=>'sometimes|nullable|array',
         ]);
     }
@@ -105,7 +109,7 @@ final class RecepcionesBorradorControlador
           ->where('s.recepcion_id',$id)->where('s.estado','<>','NULA')->orderBy('s.id')
           ->get(['s.id','s.numero_interno','s.tipo_solicitud','s.estado','s.monto_total','n.id as notificacion_id','n.estado as estado_correo','n.ultimo_error','n.intentos','n.maximo_intentos','n.enviada_en']);
         $consolidacionEstado=$r->recepcion_consolidada_id===null?null:DB::table('recepciones_consolidadas as c')->join('estados as e','e.id','=','c.estado_id')->where('c.id',$r->recepcion_consolidada_id)->value('e.codigo');
-        return response()->json(['recepcion'=>$r,'detalles'=>$details,'diferencias'=>$diff,'solicitudes'=>$solicitudes,'estado_consolidacion'=>$consolidacionEstado,'completar_cierre_directo'=>(bool)$eligible,'orden_cerrada'=>DB::table('ordenes_compra as o')->join('estados as e','e.id','=','o.estado_id')->where('o.id',$r->orden_compra_id)->where('e.codigo','RECEPCIONADA')->exists()]);
+        return response()->json(['rechazos_habilitados'=>DistribucionRecepcionCompra::habilitado(),'recepcion'=>$r,'detalles'=>$details,'diferencias'=>$diff,'solicitudes'=>$solicitudes,'estado_consolidacion'=>$consolidacionEstado,'completar_cierre_directo'=>(bool)$eligible,'orden_cerrada'=>DB::table('ordenes_compra as o')->join('estados as e','e.id','=','o.estado_id')->where('o.id',$r->orden_compra_id)->where('e.codigo','RECEPCIONADA')->exists()]);
     }
 
     /** V74A: revisión de cierre, exclusivamente de lectura. No confirma existencias. */
@@ -133,17 +137,18 @@ final class RecepcionesBorradorControlador
         $remaining=[];foreach($ocLines as $o){(new UnidadComercialCompra())->acreditar($o,true);$remaining[(int)$o->id]=BigDecimal::of((string)$o->cantidad)->minus((string)($prev->get($o->id)->cantidad??'0'));}
         foreach($lines as $d){
             (new UnidadComercialCompra())->acreditar($d);
-            $qd=BigDecimal::of((string)$d->cantidad_documentada);$qr=BigDecimal::of((string)$d->cantidad_recibida);
-            $delta=$qr->minus($qd);
+            $qd=BigDecimal::of((string)$d->cantidad_documentada);[$qr,$qa,$reject]=(new DistribucionRecepcionCompra())->acreditar($d);
+            $delta=$qa->minus($qd);
             $ocPending=$remaining[(int)$d->detalle_orden_compra_id]??null;
             $base=['recepcion_detalle_id'=>$d->id,'producto_id'=>$d->producto_id,'sku'=>$d->sku,'producto'=>$d->nombre,
                 'cantidad_documentada'=>(string)$qd,'cantidad_contada'=>(string)$qr,'cantidad_oc_pendiente'=>$ocPending===null?null:(string)$ocPending];
-            if(!$delta->isZero())$dif[]=$base+['tipo'=>$delta->isNegative()?'FALTANTE':'EXCEDENTE','cantidad_diferencia'=>(string)$delta->abs(),'motivo'=>'Cantidad física distinta del documento.'];
+            if($reject->isPositive())$dif[]=$base+['tipo'=>'DOCUMENTAL','cantidad_diferencia'=>(string)$reject,'motivo'=>DistribucionRecepcionCompra::RECHAZO];
+            if(!$delta->isZero())$dif[]=array_replace($base,['cantidad_contada'=>(string)$qa,'tipo'=>$delta->isNegative()?'FALTANTE':'EXCEDENTE','cantidad_diferencia'=>(string)$delta->abs(),'motivo'=>$reject->isPositive()?DistribucionRecepcionCompra::DIFERENCIA_ADMITIDA:'Cantidad física distinta del documento.']);
             if($ocPending===null)$dif[]=$base+['tipo'=>'PRODUCTO_ERRONEO','cantidad_diferencia'=>(string)$qr,'motivo'=>'Línea sin correspondencia en la orden.'];
             else {
-                $exceso=$qr->minus($ocPending->isNegative()?'0':$ocPending);
+                $exceso=$qa->minus($ocPending->isNegative()?'0':$ocPending);
                 if($exceso->isPositive())$dif[]=$base+['tipo'=>'EXCEDENTE','cantidad_diferencia'=>(string)$exceso,'motivo'=>'Cantidad superior al saldo pendiente de la orden.'];
-                $remaining[(int)$d->detalle_orden_compra_id]=$ocPending->minus($qr);
+                $remaining[(int)$d->detalle_orden_compra_id]=$ocPending->minus($qa);
             }
             if($d->costo_oc!==null&&!BigDecimal::of((string)$d->costo_oc)->isEqualTo((string)$d->costo_unitario_neto))
                 $dif[]=$base+['tipo'=>'DOCUMENTAL','cantidad_diferencia'=>'0','motivo'=>'Costo unitario del documento diferente al de la orden.'];
@@ -159,7 +164,7 @@ final class RecepcionesBorradorControlador
         $pendientes=[];foreach($remaining as $lineId=>$qty){if($qty->isPositive())$pendientes[]=['detalle_orden_compra_id'=>$lineId,'cantidad_pendiente'=>(string)$qty];}
         return response()->json(['id'=>$id,'numero_interno'=>$r->numero_interno,'estado'=>$r->estado,'version_borrador'=>(int)$r->version_borrador,
           'resultado_previsto'=>$dif?'DESCUADRADA':'RECEPCIONADA','diferencias'=>$dif,'saldos_oc'=>$pendientes,'lineas'=>$lines,
-          'cierre_directo'=>!$dif&&!$pendientes&&$this->directa($r,$lines,'cantidad_recibida'),'cierre_habilitado'=>!$lines->isEmpty(),'huella_revision'=>$this->huella($r,$lines,$dif,$pendientes),'mensaje'=>'Revise las diferencias antes de confirmar. Las unidades contadas ingresarán a tránsito.']);
+          'cierre_directo'=>!$dif&&!$pendientes&&$this->directa($r,$lines,'cantidad_aceptada'),'cierre_habilitado'=>!$lines->isEmpty(),'huella_revision'=>$this->huella($r,$lines,$dif,$pendientes),'mensaje'=>'Revise las diferencias antes de confirmar. Solo las unidades aceptadas ingresarán a tránsito.']);
     }
 
 
@@ -187,6 +192,8 @@ final class RecepcionesBorradorControlador
         foreach($lines as $l){
             $d=(array)$l;$key=(int)$d['detalle_orden_compra_id'];$o=$oc->get($key);
             if(!$o||(int)$o->producto_id!==(int)$d['producto_id'])return false;
+            [,, $reject]=(new DistribucionRecepcionCompra())->acreditar($d);
+            if(!$reject->isZero())return false;
             $q=BigDecimal::of((string)$d[$campo]);
             if($q->isNegative()||!$q->isEqualTo((string)$d['cantidad_documentada']))return false;
             $sum[$key]=($sum[$key]??BigDecimal::zero())->plus($q);
@@ -200,7 +207,9 @@ final class RecepcionesBorradorControlador
         $groups=[];$audit=[];$mov=0;
         foreach($lines as $line){
             $d=(array)$line;(new UnidadComercialCompra())->acreditar($d);$pid=(int)$d['producto_id'];$p=$products->get($pid);
-            $q=BigDecimal::of((string)$d['cantidad_recibida']);$cost=BigDecimal::of((string)$d['costo_unitario_neto']);
+            [,$q,$reject]=(new DistribucionRecepcionCompra())->acreditar($d);
+            abort_unless($reject->isZero(),409,'Una recepción con rechazo no puede cerrar directamente.');
+            $cost=BigDecimal::of((string)$d['costo_unitario_neto']);
             abort_unless($p&&$p->activo&&$d['presentacion_id']===null&&BigDecimal::of((string)$d['unidades_por_presentacion_snapshot'])->isEqualTo('1')&&!$q->isNegative()&&!$cost->isNegative(),409,'Línea de recepción directa inconsistente.');
             if($q->isZero())continue;
             if($desdeTransito){
@@ -357,9 +366,10 @@ final class RecepcionesBorradorControlador
                 $ocLine=DB::table('detalles_ordenes_compra')->where('id',$d['detalle_orden_compra_id'])->where('orden_compra_id',$oc->id)->where('producto_id',$d['producto_id'])->first();
                 $cd=DB::table('compras_detalle')->where('id',$d['compra_detalle_id'])->where('compra_id',$c->id)->where('producto_id',$d['producto_id'])->first();
                 abort_unless($ocLine&&$cd,409,'Una línea no corresponde a su orden o documento.');
-                $q=BigDecimal::of((string)$d['cantidad_recibida']);$cost=BigDecimal::of((string)$d['costo_unitario_neto']);
+                [,$q,$reject]=(new DistribucionRecepcionCompra())->acreditar($d);
+                abort_if($reject->isPositive()&&!DistribucionRecepcionCompra::habilitado(),409,'Rechazos no habilitados para confirmación.');
+                $cost=BigDecimal::of((string)$d['costo_unitario_neto']);
                 abort_if($q->isNegative()||$cost->isNegative(),409,'Cantidad o costo negativo.');
-                DB::table('recepcion_detalle')->where('id',$d['id'])->update(['cantidad_aceptada'=>$this->saldo($q),'cantidad_rechazada'=>0]);
                 if($q->isZero()||$directa)continue;
                 $stock=DB::table('stock')->where('producto_id',$p->id)->where('bodega_id',$r->bodega_id)->lockForUpdate()->first();
                 if(!$stock){
@@ -395,7 +405,7 @@ final class RecepcionesBorradorControlador
               'valores_anteriores'=>json_encode(['estado'=>$estado,'version_borrador'=>$r->version_borrador],JSON_THROW_ON_ERROR),
               'valores_nuevos'=>json_encode(['estado'=>$target,'diferencias'=>count($dif),'movimientos'=>$movimientos,'cierre_directo'=>$directa,'cpp'=>$cpp,'motivo'=>$motivo,'token'=>$token],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
             return ['id'=>$id,'estado'=>$target,'diferencias'=>count($dif),'movimientos'=>$movimientos,'repetida'=>false,
-              'cierre_directo'=>$directa,'mensaje'=>$directa?'Recepción completa confirmada. Stock disponible, CPP y orden de compra actualizados.':'Recepción confirmada como '.$target.'. Unidades contadas en tránsito; orden abierta para consolidación.'];
+              'cierre_directo'=>$directa,'mensaje'=>$directa?'Recepción completa confirmada. Stock disponible, CPP y orden de compra actualizados.':'Recepción confirmada como '.$target.'. Unidades aceptadas en tránsito; orden abierta para consolidación.'];
         },3));
     }
 
@@ -499,9 +509,12 @@ final class RecepcionesBorradorControlador
                     if($this->escala($qd,3)===0)$this->error('detalles','Cada línea incluida debe tener cantidad documentada mayor que cero.');
                     if($this->escala($cost,4)===0&&!$line['confirmar_cero'])$this->error('detalles','Confirme expresamente el costo cero.');
                     if(!$isExempt&&!in_array($o->tributo,['AFECTO','EXENTO'],true))$this->error('detalles','Un producto no tiene condición tributaria definida.');
-                    $exLine=$isExempt||$o->tributo==='EXENTO';$docMoney=$this->importe($qd,$cost);$recMoney=$this->importe($qr,$cost);
+                    $distribution=(new DistribucionRecepcionCompra())->capturar($qr,$line,$previous);
+                    abort_if(BigDecimal::of($distribution['cantidad_rechazada'])->isPositive()&&BigDecimal::of($distribution['cantidad_aceptada'])->isPositive()&&BigDecimal::of($cost)->isZero(),422,'Rechazo parcial con costo cero requiere revisión contable.');
+                    $exLine=$isExempt||$o->tributo==='EXENTO';$docMoney=$this->importe($qd,$cost);
+                    $recMoney=$this->importe((string)BigDecimal::of($distribution['cantidad_aceptada'])->toScale(3),$cost);
                     $seen[$lineId]=true;
-                    $lines[]=[$o,$lineId,$qd,$qr,$cost,$exLine,$docMoney,$recMoney,$snapshot];
+                    $lines[]=[$o,$lineId,$qd,$qr,$cost,$exLine,$docMoney,$recMoney,$snapshot,$distribution];
                 }
                 foreach($old as $lineId=>$existing)if(!isset($seen[(int)$lineId]))$this->error('detalles','Las líneas guardadas no se eliminan. Corrija sus cantidades y costos.');
                 $header=['sucursal_id'=>$branch,'proveedor_id'=>$prov->id,'documento_id'=>$doc->id,'folio'=>$folio,'orden_compra_id'=>$oc->id,
@@ -521,7 +534,7 @@ final class RecepcionesBorradorControlador
                     DB::table('recepciones')->where('id',$rid)->update(['numero_interno'=>$numero]);
                 }
                 $next=(int)($old->max('numero_linea')??0);
-                foreach($lines as [$o,$lineId,$qd,$qr,$cost,$exLine,$docMoney,$recMoney,$snapshot]){
+                foreach($lines as [$o,$lineId,$qd,$qr,$cost,$exLine,$docMoney,$recMoney,$snapshot,$distribution]){
                     $prev=$old->get($lineId);$num=$prev?(int)$prev->numero_linea:++$next;
                     $tax=$exLine?0:$this->iva($docMoney);
                     $cd=['compra_id'=>$compra,'numero_linea'=>$num,'producto_id'=>$o->producto_id,'descripcion'=>$o->nombre,
@@ -533,8 +546,8 @@ final class RecepcionesBorradorControlador
                     $rd=['recepcion_id'=>$rid,'numero_linea'=>$num,'producto_id'=>$o->producto_id,'compra_detalle_id'=>$cdId,
                       'detalle_orden_compra_id'=>$lineId,'cantidad_documentada'=>$qd,'cantidad_recibida'=>$qr,
                       // Distribución provisional del conteo: no implica cierre ni aplicación de stock.
-                      'cantidad_aceptada'=>$qr,'cantidad_rechazada'=>0,'costo_unitario_neto'=>$cost,
-                      'monto_neto'=>$exLine?0:$recMoney,'monto_exento'=>$exLine?$recMoney:0,'monto_iva'=>$taxRec,'total'=>$recMoney+$taxRec]+$snapshot;
+                      'costo_unitario_neto'=>$cost,
+                      'monto_neto'=>$exLine?0:$recMoney,'monto_exento'=>$exLine?$recMoney:0,'monto_iva'=>$taxRec,'total'=>$recMoney+$taxRec]+$snapshot+$distribution;
                     if($prev)DB::table('recepcion_detalle')->where('id',$prev->id)->update($rd);
                     else DB::table('recepcion_detalle')->insert($rd);
                 }

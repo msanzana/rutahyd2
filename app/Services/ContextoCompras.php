@@ -6,7 +6,7 @@ namespace App\Services;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
-/** Primera etapa de compras: contexto único explícito. No concede acceso global. */
+/** Contexto de compras ligado al token y sucursal. No concede acceso global. */
 final class ContextoCompras
 {
     public function resolver(Request $r,bool $bloquear=false): object
@@ -15,12 +15,13 @@ final class ContextoCompras
         $tid=(int)$r->attributes->get('id_token_acceso',0);
         abort_unless($uid>0&&$tid>0,401,'Sesión no disponible.');
         abort_if($bloquear&&DB::transactionLevel()===0,500,'Contexto sin transacción.');
-        // En transición no se admite más de una sucursal, incluso histórica.
-        $q=DB::table('sucursales')->orderBy('id');
-        if($bloquear)$q->lockForUpdate();
-        $all=$q->get();
-        abort_unless($all->count()===1&&(int)$all[0]->activo===1,409,'Compras aún requiere una única sucursal activa hasta completar la integración.');
-        $s=$all[0];
+        $multi=config('compras_multisucursal.habilitado')===true;
+        if(!$multi){
+            $q=DB::table('sucursales')->orderBy('id');
+            if($bloquear)$q->lockForUpdate();
+            $all=$q->get();
+            abort_unless($all->count()===1&&(int)$all[0]->activo===1,409,'Compras aún requiere una única sucursal activa hasta completar la integración.');
+        }
         $uq=DB::table('usuarios as u')->join('roles as r','r.id','=','u.rol_id')->where('u.id',$uid)->where('u.activo',1)->select('u.id','r.codigo as rol');
         if($bloquear)$uq->lockForUpdate();
         $u=$uq->first();
@@ -31,7 +32,11 @@ final class ContextoCompras
         $cq=DB::table('sesiones_sucursales')->where('token_acceso_id',$tid);
         if($bloquear)$cq->lockForUpdate();
         $ctx=$cq->first();
-        abort_unless($ctx&&(int)$ctx->sucursal_id===(int)$s->id,409,'Cierra sesión e ingresa seleccionando tu sucursal.');
+        abort_unless($ctx&&(int)$ctx->sucursal_id>0,409,'Cierra sesión e ingresa seleccionando tu sucursal.');
+        $sq=DB::table('sucursales')->where('id',$ctx->sucursal_id)->where('activo',1);
+        if($bloquear)$sq->lockForUpdate();
+        $s=$sq->first();
+        abort_unless($s&&($multi||(int)$s->id===(int)$all[0]->id),409,'La sucursal de la sesión no está disponible.');
         if($u->rol!=='administrador'){
             $aq=DB::table('usuarios_sucursales')->where('usuario_id',$uid)->where('sucursal_id',$s->id)->where('activo',1);
             if($bloquear)$aq->lockForUpdate();

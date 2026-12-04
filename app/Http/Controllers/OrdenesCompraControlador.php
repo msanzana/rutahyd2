@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 use App\Services\PdfOrdenCompra;
 use App\Services\ContextoCompras;
 use App\Services\UnidadComercialCompra;
+use App\Services\PresentacionesComercialesProducto;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -67,7 +68,7 @@ final class OrdenesCompraControlador extends Controller
             ->get(['d.*','p.sku','p.nombre'])
             ->map(fn($d)=>(array)$d)->all();
         $data['unidades_comerciales_habilitadas']=config('compras_unidades.habilitado')===true;
-        $opciones=$this->presentaciones(array_map(fn($d)=>(int)$d['producto_id'],$data['detalles']));
+        $opciones=$this->presentaciones((int)$data['proveedor_id'],array_map(fn($d)=>(int)$d['producto_id'],$data['detalles']));
         foreach($data['detalles'] as &$d){(new UnidadComercialCompra())->acreditar($d,true);$d['presentaciones_compra']=$opciones[(int)$d['producto_id']]??[];}
         unset($d);
         return $data;
@@ -136,7 +137,7 @@ final class OrdenesCompraControlador extends Controller
             throw ValidationException::withMessages([
                 'productos'=>['Uno o más productos no pertenecen al proveedor activo.']
             ]);
-        $opciones=$this->presentaciones($ids);
+        $opciones=$this->presentaciones($proveedorId,$ids);
         return $this->respuesta(['unidades_comerciales_habilitadas'=>config('compras_unidades.habilitado')===true,'costos'=>$productos->map(fn($p)=>[
             'producto_id'=>(int)$p->id,
             'costo_unitario_neto'=>$p->costo_neto===null?null:(string)$p->costo_neto,
@@ -144,9 +145,10 @@ final class OrdenesCompraControlador extends Controller
         ])->values()->all()]);
     }
 
-    private function presentaciones(array $ids): array
+    private function presentaciones(int $proveedorId,array $ids): array
     {
         if(config('compras_unidades.habilitado')!==true||!$ids)return [];
+        if(PresentacionesComercialesProducto::habilitado())return (new PresentacionesComercialesProducto())->opcionesCompra($proveedorId,$ids);
         $out=[];
         foreach(DB::table('presentaciones_productos')->whereIn('producto_id',$ids)->where('activo',1)
             ->where('unidades_por_envase','>',0)->orderBy('id')->get(['id','producto_id','nombre','unidades_por_envase']) as $p){
@@ -260,7 +262,15 @@ final class OrdenesCompraControlador extends Controller
             $costo=(string)$linea['costo_unitario_neto'];
             $snapshot=[];$prev=$historicos[$id]??null;
             if($prev)(new UnidadComercialCompra())->acreditar($prev,true);
-            if(isset($linea['unidad_comercial']))$snapshot=(new UnidadComercialCompra())->capturar($id,$linea['unidad_comercial'],$cantidad,'0',$costo,true,false,$prev);
+            if(isset($linea['unidad_comercial'])){
+                $u=$linea['unidad_comercial'];
+                if(PresentacionesComercialesProducto::habilitado()&&config('compras_unidades.habilitado')===true){
+                    $pres=$u['presentacion_id']??null;
+                    abort_unless((is_int($pres)||is_string($pres))&&preg_match('/^[1-9][0-9]{0,18}$/D',(string)$pres),422,'Presentación inválida.');
+                    if(!$prev||(int)($prev->presentacion_compra_id??0)!==(int)$pres)(new PresentacionesComercialesProducto())->acreditarSeleccionCompra($proveedorId,$id,(int)$pres);
+                }
+                $snapshot=(new UnidadComercialCompra())->capturar($id,$u,$cantidad,'0',$costo,true,false,$prev);
+            }
             else abort_if($prev&&(int)($prev->presentacion_compra_id??0)>0,409,'La línea tiene una presentación histórica. No puede perderse al editar.');
             $importe=DB::selectOne(
                 'SELECT CAST(ROUND(CAST(? AS DECIMAL(15,3)) * CAST(? AS DECIMAL(15,4)),2) AS CHAR) AS neto',
@@ -313,7 +323,11 @@ final class OrdenesCompraControlador extends Controller
                 abort_unless((int)$actual->estado_id===$this->estado('ACTIVA'),409,
                     'Solo se permite editar órdenes activas');
                 abort_if(DB::table('recepciones')->where('orden_compra_id',$id)->exists(),409,'La orden tiene historial de recepción; no se pueden sustituir sus líneas.');
-                foreach(DB::table('detalles_ordenes_compra')->where('orden_compra_id',$id)->lockForUpdate()->get() as $previous)$historicos[(int)$previous->producto_id]=$previous;
+                foreach(DB::table('detalles_ordenes_compra')->where('orden_compra_id',$id)->lockForUpdate()->get() as $previous){
+                    if(PresentacionesComercialesProducto::habilitado()&&(int)($previous->presentacion_compra_id??0)>0)
+                        abort_unless((int)$actual->proveedor_id===(int)$data['proveedor_id'],409,'Una orden con presentación histórica no puede cambiar de proveedor.');
+                    $historicos[(int)$previous->producto_id]=$previous;
+                }
             }
             [$detalles,$totales]=$this->prepararLineas((int)$data['proveedor_id'],$data['detalles'],$historicos);
             $base=array_merge([

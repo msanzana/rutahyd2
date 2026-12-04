@@ -1,0 +1,106 @@
+name: Ruta H&D - Preflight solo lectura V109G23
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rutahd2-ftps-staging
+  cancel-in-progress: false
+jobs:
+  auditar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Verificar evidencia de origen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = msanzana/rutahyd2
+          gh api repos/msanzana/rutahyd2/actions/runs/47286090860 > origen.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('origen.json'))
+          assert r['id']==47286090860
+          assert r['head_sha']=='2126d7ee66f933df93c84f7052e324b72aeb1e36'
+          assert r['head_branch']=='main'
+          assert r['status']=='completed' and r['conclusion']=='success'
+          assert r['event']=='workflow_dispatch'
+          print('G23_EVIDENCIA_OK')
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: c1317473f1186d89a8dc458188bf4c86adf750be
+          path: fuente-publicador
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e0a3e5ad037835e7b04614bded2ac0969ef2e022
+          path: fuente-backend
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: msanzana/rutahyd2front
+          ref: 97d51a740d3d331f68e4508fe1c40d47a6afa2b2
+          path: fuente-frontend
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Preparar auditoria
+        run: |
+          set -euo pipefail
+          test "$(git -C fuente-publicador rev-parse HEAD)" = c1317473f1186d89a8dc458188bf4c86adf750be
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/g23-venv"
+          "$RUNNER_TEMP/g23-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==45.0.7'
+          "$RUNNER_TEMP/g23-venv/bin/python" -m py_compile fuente-publicador/deployment/scripts/pub-v109g23-readonly.py fuente-publicador/deployment/scripts/pub-v109g6d-preflight.py
+      - name: Cotejo FTPS y respaldo cifrado solo lectura
+        env:
+          FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          "$RUNNER_TEMP/g23-venv/bin/python" fuente-publicador/deployment/scripts/pub-v109g23-readonly.py
+      - name: Almacenar respaldo cifrado y resultado
+        id: respaldo
+        uses: actions/upload-artifact@v4
+        with:
+          name: rutahd-v109g23-respaldo-${{ github.run_id }}
+          path: respaldo-g23/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Verificar retorno del artefacto
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKUP_ID: ${{ steps.respaldo.outputs.artifact-id }}
+          BACKUP_DIGEST: ${{ steps.respaldo.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$BACKUP_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$BACKUP_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 12 --retry-all-errors --retry-delay 5 --max-time 120 --max-filesize 157286400 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$BACKUP_ID/zip" --output "$RUNNER_TEMP/g23-retorno.zip"
+          printf '%s  %s\n' "$BACKUP_DIGEST" "$RUNNER_TEMP/g23-retorno.zip" | sha256sum --check --strict
+          python3 - <<'PY'
+          import os,json,zipfile,hashlib
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'g23-retorno.zip') as z:
+              assert z.testzip() is None
+              assert sorted(z.namelist())==['respaldo.cifrado.json','resultado.json']
+              for name in z.namelist():
+                  assert z.read(name)==(Path('respaldo-g23')/name).read_bytes()
+              r=json.loads(z.read('resultado.json'))
+              assert r['encrypted_sha256']==hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()
+              assert r['remote_writes']==0 and r['publication_enabled'] is False
+              assert len(r['plan_hypothetical'])==49
+              assert r['estado']=='AUDITORIA_COMPLETA_PUBLICACION_BLOQUEADA'
+          print('G23_RESPALDO_RETORNO_OK')
+          print('G23_AUDITORIA_OK_PUBLICACION_BLOQUEADA')
+          PY

@@ -69,6 +69,7 @@ final class ConsolidacionesControlador
         $groups=[];$keys=['cantidad_documentada','cantidad_recibida','cantidad_aceptada','cantidad_rechazada','descuento','monto_neto','monto_exento','monto_iva','total'];
         foreach($rows as $d){
             (new \App\Services\UnidadComercialCompra())->acreditar($d);
+            (new \App\Services\DistribucionRecepcionCompra())->acreditar($d);
             $k=(int)$d['producto_id'].':'.(int)$d['detalle_orden_compra_id'];
             if(!isset($groups[$k])){
                 $g=['producto_id'=>$d['producto_id'],'detalle_orden_compra_id'=>$d['detalle_orden_compra_id'],'sku'=>$d['sku'],'nombre'=>$d['nombre'],'valor'=>BigDecimal::zero()];
@@ -208,7 +209,11 @@ final class ConsolidacionesControlador
             abort_if(DB::table('saldos_inventario as s')->join('presentaciones_productos as pp','pp.id','=','s.presentacion_id')->whereIn('pp.producto_id',$pids)->where('s.cantidad','<>',0)->exists(),409,'Hay saldo en inventario legado; requiere conciliación.');
             $byProduct=[];$verified=[];
             foreach($rows as $d){
-                $q=$this->decimal($d['cantidad_aceptada']);$cost=$this->decimal($d['costo_unitario_neto']);
+                $distribution=new \App\Services\DistribucionRecepcionCompra();
+                [,$q,$reject]=$distribution->acreditar($d);
+                abort_if($reject->isPositive()&&!$distribution::habilitado(),409,'Rechazos no habilitados para consolidación.');
+                $distribution->acreditarRechazoPersistido((object)$d);
+                $cost=$this->decimal($d['costo_unitario_neto']);
                 abort_unless($d['presentacion_id']===null&&$this->decimal($d['unidades_por_presentacion_snapshot'])->isEqualTo('1')&&!$q->isNegative()&&!$cost->isNegative(),409,'Línea de inventario inconsistente.');
                 if($q->isZero())continue;
                 $k=DB::table('kardex')->where('origen_tipo','RECEPCION')->where('origen_detalle_id',$d['id'])->where('operacion_codigo','ENTRADA_TRANSITO')->where('sucursal_id',$sid)->first();

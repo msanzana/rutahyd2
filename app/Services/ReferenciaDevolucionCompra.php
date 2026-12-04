@@ -31,7 +31,7 @@ final class ReferenciaDevolucionCompra
     }
     private function linea(object $d,object $o,int $pid,bool $permiteCero=false): array {
         (new UnidadComercialCompra())->acreditar($d);
-        $q=$this->qty($d->cantidad_aceptada);$cost=$this->qty($d->costo_unitario_neto);
+        [,$q]=(new DistribucionRecepcionCompra())->acreditar($d);$cost=$this->qty($d->costo_unitario_neto);
         abort_unless((int)$d->producto_id===$pid&&$d->presentacion_id===null&&$this->qty($d->unidades_por_presentacion_snapshot)->isEqualTo(1)
             &&($permiteCero||$q->isPositive())&&($q->isZero()||$cost->isPositive())&&$q->isLessThanOrEqualTo($this->qty($d->cantidad_recibida)),409,'Detalle de compra no conciliable.');
         $ol=DB::table('detalles_ordenes_compra')->where('id',$d->detalle_orden_compra_id)->where('orden_compra_id',$o->id)->where('producto_id',$pid)->lockForUpdate()->first();
@@ -44,19 +44,19 @@ final class ReferenciaDevolucionCompra
     private function cupoConsolidado(object $d,object $r,object $c,BigDecimal $q,BigDecimal $cost): array {
         $cl=DB::table('compras_detalle')->where('id',$d->compra_detalle_id)->where('compra_id',$c->id)
             ->where('producto_id',$d->producto_id)->lockForUpdate()->first();
-        $doc=$this->qty($d->cantidad_documentada);$received=$this->qty($d->cantidad_recibida);
+        $doc=$this->qty($d->cantidad_documentada);[$received,$accepted,$rejected]=(new DistribucionRecepcionCompra())->acreditar($d);
         abort_unless($cl&&$doc->isPositive()&&$this->qty($cl->cantidad)->isEqualTo($doc)
-            &&$this->qty($cl->costo_unitario_neto)->isEqualTo($cost)&&$q->isEqualTo($received)
-            &&$this->qty($d->cantidad_rechazada)->isZero(),409,'Cantidad o costo no atribuido al documento de compra.');
-        $delta=$received->minus($doc);
+            &&$this->qty($cl->costo_unitario_neto)->isEqualTo($cost)&&$q->isEqualTo($accepted),409,'Cantidad o costo no atribuido al documento de compra.');
+        (new DistribucionRecepcionCompra())->acreditarRechazoPersistido($d);
+        $delta=$accepted->minus($doc);
         if(!$delta->isZero()){
             abort_unless($this->estado($r,'DESCUADRADA')||$this->estado($r,'FINALIZADA'),409,'Estado de diferencia incompatible.');
             $diff=DB::table('recepcion_diferencias')->where('recepcion_id',$r->id)->where('recepcion_detalle_id',$d->id)
-                ->where('producto_id',$d->producto_id)->where('motivo','Cantidad física distinta del documento.')->lockForUpdate()->get();
+                ->where('producto_id',$d->producto_id)->where('motivo',$rejected->isPositive()?DistribucionRecepcionCompra::DIFERENCIA_ADMITIDA:'Cantidad física distinta del documento.')->lockForUpdate()->get();
             abort_unless($diff->count()===1,409,'Diferencia física no acreditada.');
             $x=$diff->first();
             abort_unless($x->tipo_diferencia===($delta->isNegative()?'FALTANTE':'EXCEDENTE')
-                &&$this->qty($x->cantidad_documentada)->isEqualTo($doc)&&$this->qty($x->cantidad_contada)->isEqualTo($received)
+                &&$this->qty($x->cantidad_documentada)->isEqualTo($doc)&&$this->qty($x->cantidad_contada)->isEqualTo($accepted)
                 &&$this->qty($x->cantidad_diferencia)->isEqualTo($delta->abs()),409,'Diferencia documental incompatible.');
         }
         return [(int)$cl->id,$q->isGreaterThan($doc)?$doc:$q];

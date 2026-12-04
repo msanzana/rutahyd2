@@ -1,4 +1,4 @@
-name: Ruta H&D - Maestros presentaciones V109G11D2
+name: Ruta H&D - Integracion compras V109G11D3
 on:
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ jobs:
         image: mariadb:11.4
         env:
           MARIADB_ROOT_PASSWORD: ci_local
-          MARIADB_DATABASE: rutahyd_v109g11d2_ci
+          MARIADB_DATABASE: rutahyd_v109g11d3_ci
         ports:
           - 3306:3306
         options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
@@ -24,52 +24,50 @@ jobs:
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
-      DB_DATABASE: rutahyd_v109g11d2_ci
+      DB_DATABASE: rutahyd_v109g11d3_ci
       DB_USERNAME: root
       DB_PASSWORD: ci_local
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3ed169ab69217a20e65ddbd20e27976af2e1df42
+          ref: b280b27dfd3c16d0ab554a27140742a0aa3459a6
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           tools: composer:v2
           extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
-      - name: Verificar sintaxis y guardas
+      - name: Sintaxis y guardas cerradas
         run: |
           php -l app/Services/PresentacionesComercialesProducto.php
-          php -l app/Http/Controllers/ProductoComercialControlador.php
-          php -l app/Http/Controllers/ProductosProveedoresControlador.php
-          php -l tests/presentaciones_comerciales_v109g11d2.php
+          php -l app/Http/Controllers/OrdenesCompraControlador.php
+          php -l app/Http/Controllers/RecepcionesBorradorControlador.php
+          php -l tests/presentaciones_compras_v109g11d3.php
           php -r 'foreach (["productos_presentaciones","productos_impuestos","compras_unidades"] as $f) {if ((require "config/$f.php")!==["habilitado"=>false])exit(1);}'
       - name: Instalar dependencias
         run: composer install --no-interaction --prefer-dist --no-progress
-      - name: Probar servicios de maestros en MariaDB aislada
+      - name: Probar opciones y calculo OC en MariaDB aislada
         run: |
           set -euo pipefail
-          php tests/presentaciones_comerciales_v109g11d2.php | tee /tmp/maestros.log
-          grep -Fx V109G11D2_MAESTRO_OK /tmp/maestros.log
-          grep -Fx V109G11D2_PROVEEDORES_OK /tmp/maestros.log
-          grep -Fx V109G11D2_HISTORICO_OK /tmp/maestros.log
-          grep -Fx V109G11D2_GUARDAS_OK /tmp/maestros.log
+          php tests/presentaciones_compras_v109g11d3.php | tee /tmp/compras.log
+          grep -Fx V109G11D3_OPCIONES_OK /tmp/compras.log
+          grep -Fx V109G11D3_OC_OK /tmp/compras.log
+          grep -Fx V109G11D3_HISTORICO_OK /tmp/compras.log
       - uses: actions/checkout@v4
         with:
           repository: msanzana/rutahyd2front
-          ref: 14de7e83297e28c94d5a4372a8db742c89346e1c
+          ref: 3562cbefcd72ab50b39d8b4e342cb5d2091c5c96
           path: frontend
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Sintaxis y referencias frontend
+      - name: Sintaxis y prueba de conversiones nuevas
         run: |
           set -euo pipefail
-          for f in productos-remotos proveedores-productos catalogos-api; do
+          for f in ordenes-compra-v55 unidades-compra-v109g11 compras-consultas-v66; do
             node --check "frontend/assets/js/$f.js"
-            grep -F "$f.js?v=20261203-v109g11d2" frontend/index.html
+            grep -F "$f.js?v=20261203-v109g11d3" frontend/index.html
           done
-          echo V109G11D2_SINTAXIS_FRONT_OK
-          echo 'Servicio y sintaxis; no prueba HTTP/DOM integral ni publicacion.'
-          echo 'Pendiente integrar preferencia en OC, revisar lectores legados y validar CRUD tributario.'
+          node frontend/tests/presentaciones_compras_v109g11d3.mjs
+          echo 'Delta OC y sugerencias/precarga: no prueba integral recepcion ni publicacion.'

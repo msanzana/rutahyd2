@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Services\ContextoCompras;
+use App\Services\AlcanceTraspasoIntersucursal;
 use App\Services\PlanStockTraspaso;
 use App\Services\LectorBaseValorizadaInventario;
 use Brick\Math\BigDecimal;
@@ -22,8 +23,9 @@ final class TraspasosInventarioControlador extends Controller
         abort_if($from===$to,422,'Seleccione bodegas diferentes.');
         $m=DB::table('inventario_motivos as m')->join('inventario_grupos_motivos as g','g.id','=','m.grupo_id')->join('inventario_tipos_movimiento as t','t.id','=','m.tipo_movimiento_id')->where('m.codigo',709)->where('m.activo',1)->where('g.activo',1)->where('t.activo',1)->select('m.*','g.codigo as grupo_codigo','t.naturaleza','t.codigo as tipo_codigo')->lockForUpdate()->first();
         abort_unless($m&&$m->tipo_codigo==='TRASLADO',409,'Motivo de traspaso no disponible.');
+        [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,$from,$to,$modalidad,'DESPACHO');
         $bids=[$from,$to];sort($bids);
-        $b=DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->where('bs.sucursal_id',$sid)->where('b.activo',1)->whereIn('b.id',$bids)->orderBy('b.id')->select('b.id')->lockForUpdate()->get();
+        $b=DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->whereIn('bs.sucursal_id',[$origin,$dest])->where('b.activo',1)->whereIn('b.id',$bids)->orderBy('b.id')->select('b.id')->lockForUpdate()->get();
         abort_unless($b->pluck('id')->unique()->count()===2,404,'Bodega no autorizada.');
         usort($items,fn($a,$b)=>(int)$a['producto_id']<=>(int)$b['producto_id']);
         $out=[];$zero=(object)['disponible'=>'0','transito'=>'0','comprometido'=>'0','cantidad_fisica'=>'0'];
@@ -48,11 +50,12 @@ final class TraspasosInventarioControlador extends Controller
         $token=strtolower($v['token_creacion']);$from=(int)$v['bodega_origen_id'];$to=(int)$v['bodega_destino_id'];
         $result=DB::transaction(function()use($r,$v,$just,$token,$from,$to){
             $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;$uid=(int)$r->user()->id;
+            [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,$from,$to,$v['modalidad'],'DESPACHO');
             $old=DB::table('inventario_operaciones')->where('token_creacion',$token)->lockForUpdate()->first();
             if($old){
                 abort_unless($old->clase==='TRASPASO'&&(int)$old->sucursal_id===$sid&&(int)$old->creado_por===$uid&&$old->justificacion===$just,409,'Token de otra solicitud.');
                 $t=DB::table('inventario_traspasos as t')->join('inventario_traspasos_operaciones as x','x.traspaso_id','=','t.id')->where('x.operacion_id',$old->id)->select('t.*')->first();
-                abort_unless($t&&(int)$t->sucursal_origen_id===$sid&&(int)$t->sucursal_destino_id===$sid&&(int)$t->bodega_origen_id===$from&&(int)$t->bodega_destino_id===$to&&$t->modalidad===$v['modalidad'],409,'Token de otra solicitud.');
+                abort_unless($t&&(int)$t->sucursal_origen_id===$sid&&(int)$t->sucursal_destino_id===$dest&&(int)$t->bodega_origen_id===$from&&(int)$t->bodega_destino_id===$to&&$t->modalidad===$v['modalidad'],409,'Token de otra solicitud.');
                 $d=DB::table('inventario_traspasos_detalle')->where('traspaso_id',$t->id)->get()->keyBy('producto_id');
                 abort_unless($d->count()===count($v['items']),409,'Token de otra solicitud.');
                 foreach($v['items'] as $i){$l=$d->get((int)$i['producto_id']);abort_unless($l&&BigDecimal::of($l->cantidad_solicitada)->isEqualTo($i['cantidad']),409,'Token de otra solicitud.');}
@@ -60,7 +63,7 @@ final class TraspasosInventarioControlador extends Controller
             }
             [$m,$plans]=$this->evaluar($sid,$from,$to,$v['modalidad'],$v['items']);
             $state=$this->estado('INV_PEND_APROBACION');
-            $id=DB::table('inventario_traspasos')->insertGetId(['bodega_origen_id'=>$from,'bodega_destino_id'=>$to,'sucursal_origen_id'=>$sid,'sucursal_destino_id'=>$sid,'modalidad'=>$v['modalidad'],'estado'=>'BORRADOR','creado_por'=>$uid]);
+            $id=DB::table('inventario_traspasos')->insertGetId(['bodega_origen_id'=>$from,'bodega_destino_id'=>$to,'sucursal_origen_id'=>$origin,'sucursal_destino_id'=>$dest,'modalidad'=>$v['modalidad'],'estado'=>'BORRADOR','creado_por'=>$uid]);
             $num='TRP-'.str_pad((string)$id,8,'0',STR_PAD_LEFT);
             DB::table('inventario_traspasos')->where('id',$id)->update(['numero_interno'=>$num]);
             $op=DB::table('inventario_operaciones')->insertGetId(['clase'=>'TRASPASO','sucursal_id'=>$sid,'motivo_id'=>$m->id,'estado_id'=>$state,'motivo_codigo_snapshot'=>709,'motivo_nombre_snapshot'=>$m->nombre,'regla_snapshot'=>$m->regla,'politica_cpp_snapshot'=>$m->politica_cpp,'justificacion'=>$just,'indicador_traslado_sii'=>5,'revision_tributaria'=>'NO_APLICA','evaluacion_aviso_sii'=>'NO_APLICA','token_creacion'=>$token,'creado_por'=>$uid]);
@@ -85,11 +88,11 @@ final class TraspasosInventarioControlador extends Controller
         $obs=trim($v['motivo']);abort_if(mb_strlen($obs)<3,422,'Motivo insuficiente.');
         return response()->json(DB::transaction(function()use($r,$id,$v,$obs){
             $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;$uid=(int)$r->user()->id;
-            $t=DB::table('inventario_traspasos')->where('id',$id)->where('sucursal_origen_id',$sid)->where('sucursal_destino_id',$sid)->lockForUpdate()->first();
-            abort_unless($t,404);abort_unless($t->estado==='BORRADOR',409,'Traspaso no editable.');
+            $t=DB::table('inventario_traspasos')->where('id',$id)->where('sucursal_origen_id',$sid)->lockForUpdate()->first();
+            abort_unless($t,404);$this->acreditarCabecera($t,$sid,'DESPACHO');abort_unless($t->estado==='BORRADOR',409,'Traspaso no editable.');
             $links=DB::table('inventario_traspasos_operaciones')->where('traspaso_id',$id)->lockForUpdate()->get();
             $link=$links->first();abort_unless($links->count()===1&&$link->etapa===$this->etapa($t->modalidad),409,'Etapa inválida.');
-            $o=DB::table('inventario_operaciones')->where('id',$link->operacion_id)->where('sucursal_id',$sid)->where('clase','TRASPASO')->lockForUpdate()->first();
+            $o=DB::table('inventario_operaciones')->where('id',$link->operacion_id)->where('sucursal_id',$t->sucursal_origen_id)->where('clase','TRASPASO')->lockForUpdate()->first();
             $pending=$this->estado('INV_PEND_APROBACION');$approved=$this->estado('INV_APROBADA');
             abort_unless($o&&(int)$o->estado_id===$pending&&(int)$o->version===(int)$v['version']&&(int)$o->creado_por!==$uid&&(int)$o->motivo_codigo_snapshot===709,409,'Estado, versión o aprobador inválido.');
             $this->revisarGuardado($t,$o,$sid);
@@ -117,11 +120,16 @@ final class TraspasosInventarioControlador extends Controller
             }
         return [$items,$details,$plans];
     }
-    private function cargar(int $id,int $sid): array {
-        $t=DB::table('inventario_traspasos')->where('id',$id)->where('sucursal_origen_id',$sid)->where('sucursal_destino_id',$sid)->lockForUpdate()->first();abort_unless($t,404);
+    private function acreditarCabecera(object $t,int $sid,string $etapa):void{
+        [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,(int)$t->bodega_origen_id,(int)$t->bodega_destino_id,$t->modalidad,$etapa);
+        abort_unless($origin===(int)$t->sucursal_origen_id&&$dest===(int)$t->sucursal_destino_id,409,'Atribución de traspaso modificada.');
+    }
+    private function cargar(int $id,int $sid,string $etapa='DESPACHO'): array {
+        $t=DB::table('inventario_traspasos')->where('id',$id)->where($etapa==='RECEPCION'?'sucursal_destino_id':'sucursal_origen_id',$sid)->lockForUpdate()->first();abort_unless($t,404);
+        $this->acreditarCabecera($t,$sid,$etapa);
         $links=DB::table('inventario_traspasos_operaciones')->where('traspaso_id',$id)->where('etapa',$this->etapa($t->modalidad))->lockForUpdate()->get();
         $link=$links->first();abort_unless($links->count()===1&&$link->etapa===$this->etapa($t->modalidad),409,'Etapa inválida.');
-        $o=DB::table('inventario_operaciones')->where('id',$link->operacion_id)->where('sucursal_id',$sid)->where('clase','TRASPASO')->lockForUpdate()->first();
+        $o=DB::table('inventario_operaciones')->where('id',$link->operacion_id)->where('sucursal_id',$t->sucursal_origen_id)->where('clase','TRASPASO')->lockForUpdate()->first();
         abort_unless($o&&(int)$o->motivo_codigo_snapshot===709,409,'Operación de traspaso inválida.');
         return [$t,$o];
     }
@@ -164,7 +172,7 @@ final class TraspasosInventarioControlador extends Controller
                     $b=(int)$bid;$d=$details->first(fn($d)=>(int)$d->producto_id===$pid&&(int)$d->bodega_id===$b);$s=$plan[$side];
                     $stock=DB::table('stock')->where('producto_id',$pid)->where('bodega_id',$b)->lockForUpdate()->first();
                     $stockId=$stock->id??DB::table('stock')->insertGetId(['producto_id'=>$pid,'bodega_id'=>$b,'disponible'=>0,'transito'=>0,'comprometido'=>0,'cantidad_fisica'=>0]);
-                    $k=DB::table('kardex')->insertGetId(['sucursal_id'=>$sid,'producto_id'=>$pid,'bodega_id'=>$b,'tipo_documento_id'=>null,'folio_documento'=>$t->numero_interno,'tipo_movimiento'=>$side==='origen'?2:($despacho?3:1),'cantidad_anterior'=>$s['disponible']['anterior'],'cantidad_documento'=>$plan['cantidades']['cantidad_movimiento'],'cantidad_actual'=>$s['disponible']['posterior'],'transito_anterior'=>$s['transito']['anterior'],'transito_actual'=>$s['transito']['posterior'],'comprometido_anterior'=>$s['comprometido']['anterior'],'comprometido_actual'=>$s['comprometido']['posterior'],'fisico_anterior'=>$s['cantidad_fisica']['anterior'],'fisico_actual'=>$s['cantidad_fisica']['posterior'],'costo_unitario_neto'=>$plan['costo_cpp_snapshot'],'ultimo_costo_anterior'=>$p->costo_neto,'ultimo_costo_actual'=>$p->costo_neto,'cpp_anterior'=>$plan['cpp_anterior'],'cpp_actual'=>$plan['cpp_actual'],'origen_tipo'=>'AJUSTE_INVENTARIO','origen_detalle_id'=>$d->id,'operacion_codigo'=>$despacho?'TRASPASO_DESPACHO':'TRASPASO_INTERNO','token_idempotencia'=>(string)Str::uuid(),'registrado_por'=>$uid,'observaciones'=>$t->numero_interno.' | '.$o->justificacion]);
+                    $k=DB::table('kardex')->insertGetId(['sucursal_id'=>$side==='origen'?$t->sucursal_origen_id:$t->sucursal_destino_id,'producto_id'=>$pid,'bodega_id'=>$b,'tipo_documento_id'=>null,'folio_documento'=>$t->numero_interno,'tipo_movimiento'=>$side==='origen'?2:($despacho?3:1),'cantidad_anterior'=>$s['disponible']['anterior'],'cantidad_documento'=>$plan['cantidades']['cantidad_movimiento'],'cantidad_actual'=>$s['disponible']['posterior'],'transito_anterior'=>$s['transito']['anterior'],'transito_actual'=>$s['transito']['posterior'],'comprometido_anterior'=>$s['comprometido']['anterior'],'comprometido_actual'=>$s['comprometido']['posterior'],'fisico_anterior'=>$s['cantidad_fisica']['anterior'],'fisico_actual'=>$s['cantidad_fisica']['posterior'],'costo_unitario_neto'=>$plan['costo_cpp_snapshot'],'ultimo_costo_anterior'=>$p->costo_neto,'ultimo_costo_actual'=>$p->costo_neto,'cpp_anterior'=>$plan['cpp_anterior'],'cpp_actual'=>$plan['cpp_actual'],'origen_tipo'=>'AJUSTE_INVENTARIO','origen_detalle_id'=>$d->id,'operacion_codigo'=>$despacho?'TRASPASO_DESPACHO':'TRASPASO_INTERNO','token_idempotencia'=>(string)Str::uuid(),'registrado_por'=>$uid,'observaciones'=>$t->numero_interno.' | '.$o->justificacion]);
                     DB::table('stock')->where('id',$stockId)->update(['disponible'=>$s['disponible']['posterior'],'transito'=>$s['transito']['posterior'],'cantidad_fisica'=>$s['cantidad_fisica']['posterior']]);
                     DB::table('inventario_operaciones_detalle')->where('id',$d->id)->update(['kardex_id'=>$k]);
                 }
@@ -182,7 +190,7 @@ final class TraspasosInventarioControlador extends Controller
     }
 
     private function recepcionContexto(int $id,int $sid): array {
-        [$t,$dispatch]=$this->cargar($id,$sid);
+        [$t,$dispatch]=$this->cargar($id,$sid,'RECEPCION');
         abort_unless($t->modalidad==='DESPACHO_RECEPCION'&&(int)$dispatch->estado_id===$this->estado('INV_CONFIRMADA'),409,'Despacho no confirmado.');
         return [$t,$dispatch];
     }
@@ -190,8 +198,10 @@ final class TraspasosInventarioControlador extends Controller
         abort_unless(in_array($t->estado,['DESPACHADO','PARCIAL'],true)&&$t->guia_despacho_id===null,409,'Traspaso no disponible para recepción.');
         $m=DB::table('inventario_motivos as m')->join('inventario_grupos_motivos as g','g.id','=','m.grupo_id')->join('inventario_tipos_movimiento as ty','ty.id','=','m.tipo_movimiento_id')->where('m.codigo',709)->where('m.activo',1)->where('g.activo',1)->where('ty.activo',1)->select('m.*','g.codigo as grupo_codigo','ty.naturaleza','ty.codigo as tipo_codigo')->lockForUpdate()->first();
         abort_unless($m&&$m->tipo_codigo==='TRASLADO',409,'Motivo no disponible.');
+        $this->acreditarCabecera($t,$sid,'RECEPCION');
+        $origin=(int)$t->sucursal_origen_id;$dest=(int)$t->sucursal_destino_id;
         $bids=[(int)$t->bodega_origen_id,(int)$t->bodega_destino_id];sort($bids);
-        $b=DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->where('bs.sucursal_id',$sid)->where('b.activo',1)->whereIn('b.id',$bids)->orderBy('b.id')->select('b.id')->lockForUpdate()->get();
+        $b=DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->whereIn('bs.sucursal_id',[$origin,$dest])->where('b.activo',1)->whereIn('b.id',$bids)->orderBy('b.id')->select('b.id')->lockForUpdate()->get();
         abort_unless($b->pluck('id')->unique()->count()===2,404,'Bodegas no autorizadas.');
         $lines=DB::table('inventario_traspasos_detalle')->where('traspaso_id',$t->id)->orderBy('producto_id')->lockForUpdate()->get();
         usort($items,fn($a,$b)=>(int)$a['producto_id']<=>(int)$b['producto_id']);

@@ -31,8 +31,11 @@ final class RegularizacionRecepcion
             $doc=DB::table('compras as c')->join('tipo_documentos as t','t.id','=','c.documento_id')->where('c.id',$r['compra_id'])->first(['t.codigo_sii']);
             $type='AVISO_COMERCIAL';$net=$ex=$iva=BigDecimal::zero();$qty=$this->n($d->cantidad_diferencia);$cost=$this->n($line?->costo_unitario_neto);
             // Sólo diferencia física frente a factura, no duplicar exceso frente a OC.
-            if($line&&$doc&&in_array((int)$doc->codigo_sii,[33,34],true)&&$d->motivo==='Cantidad física distinta del documento.'&&!isset($seen[$line->id])&&$this->n($line->descuento_compra)->isZero()&&$this->n($line->recargo_compra)->isZero()){
-                $delta=$this->n($line->cantidad_documentada)->minus((string)$line->cantidad_recibida);
+            if($line&&$doc&&in_array((int)$doc->codigo_sii,[33,34],true)&&in_array($d->motivo,['Cantidad física distinta del documento.',DistribucionRecepcionCompra::DIFERENCIA_ADMITIDA],true)&&!isset($seen[$line->id])&&$this->n($line->descuento_compra)->isZero()&&$this->n($line->recargo_compra)->isZero()){
+                [$received,$accepted,$rejected]=(new DistribucionRecepcionCompra())->acreditar($line);
+                (new DistribucionRecepcionCompra())->acreditarRechazoPersistido($line);
+                abort_unless($d->motivo===($rejected->isPositive()?DistribucionRecepcionCompra::DIFERENCIA_ADMITIDA:'Cantidad física distinta del documento.')&&$this->n($d->cantidad_contada)->isEqualTo($accepted),409,'Diferencia comercial incompatible.');
+                $delta=$this->n($line->cantidad_documentada)->minus($accepted);
                 if(!$delta->isZero()&&$qty->isEqualTo($delta->abs())&&$cost->isPositive()){
                     $type=$delta->isPositive()?'NC':'ND';$seen[$line->id]=true;
                     $amount=$qty->multipliedBy($cost)->toScale(0,(defined(RoundingMode::class.'::HalfUp')?constant(RoundingMode::class.'::HalfUp'):constant(RoundingMode::class.'::HALF_UP')));

@@ -22,6 +22,7 @@ final class ReservasConsultasControlador extends Controller
             // No exponer una cabecera si alguna línea pertenece a una bodega sin atribución.
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('inventario_reservas_detalle as d')->whereColumn('d.reserva_id','r.id')
                 ->whereNotExists(fn($b)=>$b->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','d.bodega_id')->where('bs.sucursal_id',$sid)))
+            ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('inventario_reservas_detalle as d')->whereColumn('d.reserva_id','r.id')->whereExists(fn($b)=>$b->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','d.bodega_id')->where(fn($v)=>$v->whereNull('bs.sucursal_id')->orWhere('bs.sucursal_id','<>',$sid))))
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('inventario_reservas_operaciones as x')
                 ->leftJoin('inventario_operaciones as o','o.id','=','x.operacion_id')->whereColumn('x.reserva_id','r.id')
                 ->where(fn($a)=>$a->whereNull('o.id')->orWhereNull('o.sucursal_id')->orWhere('o.sucursal_id','<>',$sid)->orWhereNull('o.clase')->orWhere('o.clase','<>','RESERVA')))
@@ -53,10 +54,14 @@ final class ReservasConsultasControlador extends Controller
     private function datos(Request $r,int $id): array {
         return DB::transaction(function()use($r,$id){
             $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;
-            $h=$this->base($sid)->where('r.id',$id)->first();abort_unless($h,404,'Reserva no disponible.');
+            $h=$this->base($sid)->where('r.id',$id)->lockForUpdate()->first();abort_unless($h,404,'Reserva no disponible.');
+            abort_unless(DB::table('notas_venta')->where('id',$h->nota_venta_id)->where('sucursal_id',$sid)->lockForUpdate()->first(),404,'Reserva no disponible.');
+            $detail=DB::table('inventario_reservas_detalle')->where('reserva_id',$id)->orderBy('bodega_id')->lockForUpdate()->get(['bodega_id']);
+            abort_unless($detail->isNotEmpty(),404,'Reserva no disponible.');
+            foreach($detail->pluck('bodega_id')->unique()->values() as $bid)\App\Services\AlcanceAjusteInventario::bodega((int)$bid,$sid,true);
             $h->vencimiento_alcanzado=$this->vencida($h);
-            $rows=DB::table('inventario_reservas_detalle as d')->join('productos as p','p.id','=','d.producto_id')->join('bodegas as b','b.id','=','d.bodega_id')->where('d.reserva_id',$id)->orderBy('d.id')->select('d.id','d.producto_id','p.sku','p.nombre as producto','d.bodega_id','b.nombre as bodega','d.cantidad_reservada','d.cantidad_liberada','d.cantidad_despachada')->get();
-            abort_unless($rows->count()===DB::table('inventario_reservas_detalle')->where('reserva_id',$id)->count(),409,'Detalle documental incompleto.');
+            $rows=DB::table('inventario_reservas_detalle as d')->join('productos as p','p.id','=','d.producto_id')->join('bodegas as b','b.id','=','d.bodega_id')->where('d.reserva_id',$id)->orderBy('d.id')->select('d.id','d.producto_id','p.sku','p.nombre as producto','d.bodega_id','b.nombre as bodega','d.cantidad_reservada','d.cantidad_liberada','d.cantidad_despachada')->lockForUpdate()->get();
+            abort_unless($rows->count()===$detail->count(),409,'Detalle documental incompleto.');
             $seen=[];
             $lines=$rows->map(function($l)use($h,&$seen){
                 $key=$l->producto_id.':'.$l->bodega_id;
@@ -73,7 +78,7 @@ final class ReservasConsultasControlador extends Controller
             });
             $ops=DB::table('inventario_reservas_operaciones as x')->join('inventario_operaciones as o','o.id','=','x.operacion_id')->join('estados as e','e.id','=','o.estado_id')
                 ->where('x.reserva_id',$id)->where('o.sucursal_id',$sid)->where('o.clase','RESERVA')->whereIn('o.motivo_codigo_snapshot',[710,711,712])->where('e.codigo','<>','INV_ANULADA')
-                ->select('o.id','o.numero_interno','o.motivo_codigo_snapshot','o.motivo_nombre_snapshot','e.codigo as estado','o.version','o.creado_por','o.aprobado_por','o.confirmado_por','o.creado_en','o.aprobado_en','o.confirmado_en')->orderBy('o.id')->get();
+                ->select('o.id','o.numero_interno','o.motivo_codigo_snapshot','o.motivo_nombre_snapshot','e.codigo as estado','o.version','o.creado_por','o.aprobado_por','o.confirmado_por','o.creado_en','o.aprobado_en','o.confirmado_en')->orderBy('o.id')->lockForUpdate()->get();
             $uid=(int)$r->user()->id;$write=AutorizarReservas::escrituras();
             $initial=$ops->filter(fn($o)=>(int)$o->motivo_codigo_snapshot===710);
             $releasePending=$ops->filter(fn($o)=>(int)$o->motivo_codigo_snapshot===711&&in_array($o->estado,['INV_PEND_APROBACION','INV_APROBADA'],true));

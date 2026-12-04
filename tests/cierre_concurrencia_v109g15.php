@@ -405,5 +405,40 @@ foreach([1,2] as $sid){
 }
 check(DB::table('stock')->orderBy('id')->get()->toJson()===$stock&&DB::table('kardex')->count()===$moves&&DB::table('inventario_traspasos')->count()===0,'Sin escrituras cruzadas');
 echo "V109G15_TRASPASO_GUARDA_OK\n";
+// Atravesar el kernel HTTP real, JWT y middleware de permisos (sin servidor ni red).
+DB::statement('ALTER TABLE tokens_acceso ADD hash_token CHAR(64) NULL');
+DB::statement('CREATE TABLE permisos(id BIGINT PRIMARY KEY,codigo VARCHAR(100))');
+DB::statement('CREATE TABLE roles_permisos(rol_id BIGINT,permiso_id BIGINT,PRIMARY KEY(rol_id,permiso_id))');
+DB::table('permisos')->insert(['id'=>1,'codigo'=>'compras.gestionar']);
+DB::table('roles_permisos')->insert(['rol_id'=>1,'permiso_id'=>1]);
+config(['rutahd.jwt_secret'=>str_repeat('ci-g15-secret-',4),'rutahd.jwt_issuer'=>'ci-g15','rutahd.jwt_audience'=>'ci-g15']);
+function jwt15(int $uid):string{
+ $jti=hash('sha256','ci-g15-token-'.$uid);
+ DB::table('tokens_acceso')->where('id',$uid)->update(['hash_token'=>hash('sha256',$jti)]);
+ return \Firebase\JWT\JWT::encode(['iss'=>config('rutahd.jwt_issuer'),'aud'=>config('rutahd.jwt_audience'),'sub'=>(string)$uid,'jti'=>$jti,'iat'=>time()-2,'nbf'=>time()-2,'exp'=>time()+600],config('rutahd.jwt_secret'),'HS256');
+}
+$token1=jwt15(1);$token2=jwt15(2);
+function get15(string $uri,?string $jwt,int $expected):void{
+ global $app;
+ $headers=['HTTP_ACCEPT'=>'application/json'];
+ if($jwt!==null)$headers['HTTP_AUTHORIZATION']='Bearer '.$jwt;
+ $r=Request::create('/api/v1'.$uri,'GET',[],[],[],$headers);
+ $kernel=$app->make(\Illuminate\Contracts\Http\Kernel::class);
+ $out=$kernel->handle($r);
+ check($out->getStatusCode()===$expected,'HTTP real '.$uri.' esperado '.$expected.' recibido '.$out->getStatusCode());
+ $kernel->terminate($r,$out);
+}
+get15('/recepciones-borrador/'.$r1,null,401);
+get15('/recepciones-borrador/'.$r1,$token1,200);
+get15('/recepciones-borrador/'.$r1,$token2,404);
+get15('/recepciones-borrador/'.$r2,$token2,200);
+get15('/documentos-recepcion/recepcion/'.$r2.'/pdf',$token1,404);
+DB::table('roles_permisos')->delete();
+get15('/recepciones-borrador/'.$r1,$token1,403);
+DB::table('roles_permisos')->insert(['rol_id'=>1,'permiso_id'=>1]);
+DB::table('tokens_acceso')->where('id',2)->delete();
+get15('/recepciones-borrador/'.$r2,$token2,401);
+echo "V109G15_HTTP_ACL_OK\n";
+
 config(['compras_multisucursal.habilitado'=>false,'recepciones_rechazo.habilitado'=>false,'devoluciones.escrituras'=>false]);
 echo "V109G15_VALIDACION_OK\n";

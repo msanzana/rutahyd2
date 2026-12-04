@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Brick\Math\BigDecimal;
 use App\Services\UnidadComercialCompra;
 use App\Services\DistribucionRecepcionCompra;
+use App\Services\DocumentosEspecialesCompra;
 use App\Services\PresentacionesComercialesProducto;
 use Brick\Math\RoundingMode;
 use Illuminate\Http\Request;
@@ -87,6 +88,7 @@ final class RecepcionesBorradorControlador
           'detalles.*.cantidad_recibida'=>['required','regex:/^(?:0|[1-9]\d{0,5})(?:\.\d{1,3})?$/D'],
           'detalles.*.costo_unitario_neto'=>['required','regex:/^(?:0|[1-9]\d{0,6})(?:\.\d{1,4})?$/D'],
           'detalles.*.confirmar_cero'=>'required|boolean',
+          'detalles.*.motivo_costo_cero'=>'sometimes|nullable|string|max:500',
           'detalles.*.cantidad_rechazada'=>['sometimes','regex:/^(?:0|[1-9]\d{0,5})(?:\.\d{1,3})?$/D'],
           'detalles.*.motivo_rechazo'=>'sometimes|nullable|string|max:500',
           'detalles.*.rechazo_entregado'=>'sometimes|boolean',
@@ -109,7 +111,7 @@ final class RecepcionesBorradorControlador
           ->where('s.recepcion_id',$id)->where('s.estado','<>','NULA')->orderBy('s.id')
           ->get(['s.id','s.numero_interno','s.tipo_solicitud','s.estado','s.monto_total','n.id as notificacion_id','n.estado as estado_correo','n.ultimo_error','n.intentos','n.maximo_intentos','n.enviada_en']);
         $consolidacionEstado=$r->recepcion_consolidada_id===null?null:DB::table('recepciones_consolidadas as c')->join('estados as e','e.id','=','c.estado_id')->where('c.id',$r->recepcion_consolidada_id)->value('e.codigo');
-        return response()->json(['rechazos_habilitados'=>DistribucionRecepcionCompra::habilitado(),'recepcion'=>$r,'detalles'=>$details,'diferencias'=>$diff,'solicitudes'=>$solicitudes,'estado_consolidacion'=>$consolidacionEstado,'completar_cierre_directo'=>(bool)$eligible,'orden_cerrada'=>DB::table('ordenes_compra as o')->join('estados as e','e.id','=','o.estado_id')->where('o.id',$r->orden_compra_id)->where('e.codigo','RECEPCIONADA')->exists()]);
+        return response()->json(['especiales_habilitados'=>DocumentosEspecialesCompra::habilitado(),'rechazos_habilitados'=>DistribucionRecepcionCompra::habilitado(),'recepcion'=>$r,'detalles'=>$details,'diferencias'=>$diff,'solicitudes'=>$solicitudes,'estado_consolidacion'=>$consolidacionEstado,'completar_cierre_directo'=>(bool)$eligible,'orden_cerrada'=>DB::table('ordenes_compra as o')->join('estados as e','e.id','=','o.estado_id')->where('o.id',$r->orden_compra_id)->where('e.codigo','RECEPCIONADA')->exists()]);
     }
 
     /** V74A: revisión de cierre, exclusivamente de lectura. No confirma existencias. */
@@ -205,8 +207,10 @@ final class RecepcionesBorradorControlador
     private function aplicarDirecta(object $r,object $c,iterable $lines,$products,int $user,bool $desdeTransito): array
     {
         $groups=[];$audit=[];$mov=0;
+        $tipo=DB::table('tipo_documentos')->where('id',$c->documento_id)->first();
+        abort_unless($tipo,409,'Tipo documental inexistente.');
         foreach($lines as $line){
-            $d=(array)$line;(new UnidadComercialCompra())->acreditar($d);$pid=(int)$d['producto_id'];$p=$products->get($pid);
+            $d=(array)$line;(new DocumentosEspecialesCompra())->validar($tipo,$d);(new UnidadComercialCompra())->acreditar($d);$pid=(int)$d['producto_id'];$p=$products->get($pid);
             [,$q,$reject]=(new DistribucionRecepcionCompra())->acreditar($d);
             abort_unless($reject->isZero(),409,'Una recepción con rechazo no puede cerrar directamente.');
             $cost=BigDecimal::of((string)$d['costo_unitario_neto']);
@@ -219,6 +223,7 @@ final class RecepcionesBorradorControlador
             }
             $groups[$pid]['q']=($groups[$pid]['q']??BigDecimal::zero())->plus($q);
             $groups[$pid]['v']=($groups[$pid]['v']??BigDecimal::zero())->plus($q->multipliedBy($cost));
+            $groups[$pid]['pagada']=($groups[$pid]['pagada']??BigDecimal::zero())->plus($cost->isPositive()?$q:'0');
             $groups[$pid]['lines'][]=$d;
         }
         ksort($groups,SORT_NUMERIC);
@@ -245,7 +250,7 @@ final class RecepcionesBorradorControlador
                 else{$base=BigDecimal::of((string)$p->costo_neto);$source='COSTO_NETO_INICIAL';abort_unless($base->isPositive(),409,'CPP cero con stock previo sin costo comprobable. Regularice antes de cerrar.');}
             }
             $calc=(new \App\Services\CostoPromedioPonderado())->calcular($this->saldo($oldQty),(string)$oldCpp,$this->saldo($q),(string)$value,(string)$oldQty->multipliedBy($base)->toScale(16));
-            $newCpp=$calc['cpp_posterior'];$newCost=(string)$value->dividedBy($q,4,(defined(RoundingMode::class.'::HalfUp')?constant(RoundingMode::class.'::HalfUp'):constant(RoundingMode::class.'::HALF_UP')));
+            $newCpp=$calc['cpp_posterior'];$newCost=(new DocumentosEspecialesCompra())->ultimoCosto((string)$p->costo_neto,$value,$q,$g['pagada']);
             abort_if(BigDecimal::of($newCost)->isGreaterThan('99999999999.9999'),409,'Costo fuera de rango.');
             $a=BigDecimal::of((string)$stock->disponible);$t=BigDecimal::of((string)$stock->transito);$m=BigDecimal::of((string)$stock->comprometido);$f=BigDecimal::of((string)$stock->cantidad_fisica);
             if($desdeTransito)(new \App\Services\BaseValorizadaInventario())->verificarLiberacionCompra($baseInventario,(int)$r->bodega_id,$this->saldo($q));
@@ -368,6 +373,7 @@ final class RecepcionesBorradorControlador
                 abort_unless($ocLine&&$cd,409,'Una línea no corresponde a su orden o documento.');
                 [,$q,$reject]=(new DistribucionRecepcionCompra())->acreditar($d);
                 abort_if($reject->isPositive()&&!DistribucionRecepcionCompra::habilitado(),409,'Rechazos no habilitados para confirmación.');
+                (new DocumentosEspecialesCompra())->validar($doc,$d);
                 $cost=BigDecimal::of((string)$d['costo_unitario_neto']);
                 abort_if($q->isNegative()||$cost->isNegative(),409,'Cantidad o costo negativo.');
                 if($q->isZero()||$directa)continue;
@@ -510,6 +516,7 @@ final class RecepcionesBorradorControlador
                     if($this->escala($cost,4)===0&&!$line['confirmar_cero'])$this->error('detalles','Confirme expresamente el costo cero.');
                     if(!$isExempt&&!in_array($o->tributo,['AFECTO','EXENTO'],true))$this->error('detalles','Un producto no tiene condición tributaria definida.');
                     $distribution=(new DistribucionRecepcionCompra())->capturar($qr,$line,$previous);
+                    $distribution+=(new DocumentosEspecialesCompra())->capturar($doc,$qd,$cost,$line,$distribution,$previous);
                     abort_if(BigDecimal::of($distribution['cantidad_rechazada'])->isPositive()&&BigDecimal::of($distribution['cantidad_aceptada'])->isPositive()&&BigDecimal::of($cost)->isZero(),422,'Rechazo parcial con costo cero requiere revisión contable.');
                     $exLine=$isExempt||$o->tributo==='EXENTO';$docMoney=$this->importe($qd,$cost);
                     $recMoney=$this->importe((string)BigDecimal::of($distribution['cantidad_aceptada'])->toScale(3),$cost);

@@ -213,6 +213,11 @@ final class ConsolidacionesControlador
                 [,$q,$reject]=$distribution->acreditar($d);
                 abort_if($reject->isPositive()&&!$distribution::habilitado(),409,'Rechazos no habilitados para consolidación.');
                 $distribution->acreditarRechazoPersistido((object)$d);
+                if(\App\Services\DocumentosEspecialesCompra::habilitado()){
+                    $tipo=DB::table('recepciones as r')->join('compras as c','c.id','=','r.compra_id')->join('tipo_documentos as t','t.id','=','c.documento_id')->where('r.id',$d['recepcion_id'])->where('r.sucursal_id',$sid)->first(['t.familia','t.codigo_sii']);
+                    abort_unless($tipo,409,'Tipo documental no acreditado.');
+                    (new \App\Services\DocumentosEspecialesCompra())->validar($tipo,$d);
+                }
                 $cost=$this->decimal($d['costo_unitario_neto']);
                 abort_unless($d['presentacion_id']===null&&$this->decimal($d['unidades_por_presentacion_snapshot'])->isEqualTo('1')&&!$q->isNegative()&&!$cost->isNegative(),409,'Línea de inventario inconsistente.');
                 if($q->isZero())continue;
@@ -220,6 +225,7 @@ final class ConsolidacionesControlador
                 abort_unless($k&&(int)$k->producto_id===(int)$d['producto_id']&&(int)$k->bodega_id===(int)$c->bodega_id&&(int)$k->tipo_movimiento===3&&$this->decimal($k->cantidad_documento)->isEqualTo($q)&&$this->decimal($k->costo_unitario_neto)->isEqualTo($cost),409,'No se acredita la entrada a tránsito.');
                 $pid=(int)$d['producto_id'];$byProduct[$pid]['q']=($byProduct[$pid]['q']??BigDecimal::zero())->plus($q);
                 $byProduct[$pid]['v']=($byProduct[$pid]['v']??BigDecimal::zero())->plus($q->multipliedBy($cost));
+                $byProduct[$pid]['pagada']=($byProduct[$pid]['pagada']??BigDecimal::zero())->plus($cost->isPositive()?$q:'0');
             }
             $details=DB::table('recepciones_consolidadas_detalle')->where('recepcion_consolidada_id',$id)->orderBy('numero_linea')->lockForUpdate()->get();
             $agg=$review['productos'];abort_unless(count($agg)===$details->count(),409,'Detalle del borrador inconsistente.');
@@ -245,7 +251,7 @@ final class ConsolidacionesControlador
                 }
                 $prior=$oldQty->multipliedBy($base)->toScale(16);
                 $calc=(new CostoPromedioPonderado())->calcular($this->saldo($oldQty),(string)$oldCpp,$this->saldo($q),(string)$value,(string)$prior);
-                $newCpp=$calc['cpp_posterior'];$newCost=$this->saldo($value->dividedBy($q,4,(defined(RoundingMode::class.'::HalfUp')?constant(RoundingMode::class.'::HalfUp'):constant(RoundingMode::class.'::HALF_UP'))),4);
+                $newCpp=$calc['cpp_posterior'];$newCost=(new \App\Services\DocumentosEspecialesCompra())->ultimoCosto((string)$p->costo_neto,$value,$q,$byProduct[$pid]['pagada']);
                 $a=$this->decimal($stock->disponible);$t=$this->decimal($stock->transito);$m=$this->decimal($stock->comprometido);$f=$this->decimal($stock->cantidad_fisica);
                 // Una entrada por línea consolidada; CPP final global, no promedio de promedios.
                 $first=true;foreach($details->where('producto_id',$pid) as $l){

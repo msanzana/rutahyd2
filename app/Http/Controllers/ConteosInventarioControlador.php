@@ -17,6 +17,7 @@ final class ConteosInventarioControlador extends Controller
         DB::table('registros_auditoria')->insert(['usuario_id'=>$uid,'accion'=>$action,'tipo_entidad'=>'inventario_conteos','entidad_id'=>$id,'valores_anteriores'=>json_encode($before,JSON_THROW_ON_ERROR),'valores_nuevos'=>json_encode($after,JSON_THROW_ON_ERROR)]);
     }
     private function bodega(int $sid,int $bid): void {
+        \App\Services\AlcanceAjusteInventario::bodega($bid,$sid,true);
         $b=DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->where('b.id',$bid)->where('b.activo',1)->where('bs.sucursal_id',$sid)->select('b.id')->lockForUpdate()->first();
         abort_unless($b,404,'Bodega no autorizada.');
     }
@@ -351,6 +352,7 @@ final class ConteosInventarioControlador extends Controller
         $sid=(int)app(ContextoCompras::class)->resolver($r)->id;
         $q=DB::table('inventario_conteos as c')->join('bodegas as b','b.id','=','c.bodega_id')->where('c.sucursal_id',$sid)
           ->whereExists(fn($q)=>$q->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','c.bodega_id')->where('bs.sucursal_id',$sid))
+          ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','c.bodega_id')->where(fn($x)=>$x->whereNull('bs.sucursal_id')->orWhere('bs.sucursal_id','<>',$sid)))
           ->whereIn('c.estado',['BORRADOR','EN_CONTEO','EN_REVISION','CONFIRMADO'])
           ->select('c.id','c.numero_interno','c.bodega_id','b.nombre as bodega','c.alcance','c.estado','c.conteo_ciego','c.fecha_corte','c.creado_en');
         $term=trim($v['buscar']??'');
@@ -359,6 +361,13 @@ final class ConteosInventarioControlador extends Controller
         $page=$q->orderByDesc('c.id')->paginate(25,['*'],'page',(int)($v['page']??1))->toArray();
         $page['escrituras_habilitadas']=\App\Http\Middleware\AutorizarConteos::habilitado();
         return response()->json($page)->header('Cache-Control','no-store');
+    }
+    private function acreditarOperacionConsulta(int $op,object $c,int $sid):void{
+        \App\Services\AlcanceAjusteInventario::acreditar($op,$sid);
+        $lines=DB::table('inventario_operaciones_detalle')->where('operacion_id',$op)->lockForUpdate()->get(['bodega_id']);
+        abort_unless($lines->every(fn($l)=>(int)$l->bodega_id===(int)$c->bodega_id),404,'Operación no disponible.');
+        $links=DB::table('inventario_conteos_operaciones')->where('operacion_id',$op)->lockForUpdate()->get(['conteo_id']);
+        abort_unless($links->count()===1&&(int)$links[0]->conteo_id===(int)$c->id,404,'Vínculo de conteo no disponible.');
     }
     private function datos(Request $r,int $id): array {
         return DB::transaction(function()use($r,$id){
@@ -382,6 +391,7 @@ final class ConteosInventarioControlador extends Controller
                 $authorized=$auth->count()===1;$prepared=$prep->count()===1;
                 if($prepared)$ops=DB::table('inventario_conteos_operaciones as x')->join('inventario_operaciones as o','o.id','=','x.operacion_id')->join('estados as e','e.id','=','o.estado_id')->where('x.conteo_id',$id)->where('o.sucursal_id',$sid)->where('o.clase','CONTEO')->select('o.id','o.numero_interno','o.motivo_codigo_snapshot','o.motivo_nombre_snapshot','e.codigo as estado','e.nombre as estado_nombre')->orderBy('o.id')->get();
                 foreach($ops as $o){
+                    $this->acreditarOperacionConsulta((int)$o->id,$c,$sid);
                     $o->detalles=DB::table('inventario_operaciones_detalle as l')->join('productos as p','p.id','=','l.producto_id')->where('l.operacion_id',$o->id)->where('l.bodega_id',$c->bodega_id)->select('p.sku','p.nombre as producto','l.cantidad','l.delta_disponible','l.costo_unitario_snapshot','l.kardex_id')->orderBy('l.numero_linea')->get();
                     $o->respaldos=DB::table('inventario_operaciones_adjuntos')->where('operacion_id',$o->id)->orderBy('id')->get(['id','nombre','mime','sha256']);
                 }
@@ -401,8 +411,9 @@ final class ConteosInventarioControlador extends Controller
         return DB::transaction(function()use($r,$id,$op,$aid){
             $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;$c=$this->cabecera($id,$sid);
             abort_unless(in_array($c->estado,['EN_REVISION','CONFIRMADO'],true),404);
-            $a=DB::table('inventario_conteos_operaciones as x')->join('inventario_operaciones as o','o.id','=','x.operacion_id')->join('inventario_operaciones_adjuntos as a','a.operacion_id','=','o.id')->where('x.conteo_id',$id)->where('o.id',$op)->where('o.clase','CONTEO')->where('o.sucursal_id',$sid)->where('a.id',$aid)->select('a.nombre','a.mime','a.contenido','a.sha256')->first();
+            $a=DB::table('inventario_conteos_operaciones as x')->join('inventario_operaciones as o','o.id','=','x.operacion_id')->join('inventario_operaciones_adjuntos as a','a.operacion_id','=','o.id')->where('x.conteo_id',$id)->where('o.id',$op)->where('o.clase','CONTEO')->where('o.sucursal_id',$sid)->where('a.id',$aid)->select('a.nombre','a.mime','a.contenido','a.sha256')->lockForUpdate()->first();
             abort_unless($a,404,'Respaldo no disponible.');
+            $this->acreditarOperacionConsulta($op,$c,$sid);
             $ext=match($a->mime){'application/pdf'=>'pdf','image/png'=>'png','image/jpeg'=>'jpg',default=>null};
             abort_unless($ext&&strlen($a->contenido)>0&&strlen($a->contenido)<=2097152&&hash_equals($a->sha256,hash('sha256',$a->contenido))&&(new \finfo(FILEINFO_MIME_TYPE))->buffer($a->contenido)===$a->mime,409,'Respaldo inválido.');
             return response($a->contenido,200,['Content-Type'=>$a->mime,'Content-Disposition'=>'attachment; filename="respaldo-'.$aid.'.'.$ext.'"','Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);

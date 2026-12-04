@@ -100,6 +100,17 @@ final class ComprasConsultasControlador
         // No presentar número de OC no atribuida como si fuera de la sucursal.
         if(in_array($modulo,['facturas','libro','recepciones','consolidaciones'],true))
             $q->where(fn($w)=>$w->whereNull('oc.id')->orWhere('oc.sucursal_id',$sid));
+        if(config('compras_multisucursal.habilitado')===true){
+            // No mostrar documentos con referencias cruzadas aunque la cabecera tenga sucursal local.
+            if($modulo==='recepciones')$q->whereExists(fn($w)=>$w->selectRaw('1')->from('compras as cp')
+                ->whereColumn('cp.id','r.compra_id')->where('cp.sucursal_id',$sid)
+                ->whereColumn('cp.orden_compra_id','r.orden_compra_id')->whereColumn('cp.proveedor_id','r.proveedor_id'));
+            if($modulo==='consolidaciones')$q->whereNotExists(fn($w)=>$w->selectRaw('1')->from('recepciones as rr')
+                ->whereColumn('rr.recepcion_consolidada_id','r.id')
+                ->where(fn($x)=>$x->whereNull('rr.sucursal_id')->orWhere('rr.sucursal_id','<>',$sid)
+                    ->orWhereNull('rr.orden_compra_id')->orWhereColumn('rr.orden_compra_id','<>','r.orden_compra_id')
+                    ->orWhereColumn('rr.bodega_id','<>','r.bodega_id')));
+        }
         if($modulo==='recepciones')$q->selectSub(DB::table('solicitudes_regularizacion')->whereColumn('recepcion_id','r.id')->where('estado','<>','NULA')->selectRaw('COUNT(*)'),'solicitudes_count');
         if($modulo==='consolidaciones')$q->selectSub(DB::table('solicitudes_regularizacion')->whereColumn('recepcion_consolidada_id','r.id')->where('estado','<>','NULA')->selectRaw('COUNT(*)'),'solicitudes_count');
         if($modulo==='kardex')$q->where('k.producto_id',$v['producto_id'])->where('k.bodega_id',$v['bodega_id']);

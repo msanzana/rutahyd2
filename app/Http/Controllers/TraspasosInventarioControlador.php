@@ -33,7 +33,7 @@ final class TraspasosInventarioControlador extends Controller
             $pid=(int)$i['producto_id'];abort_if(isset($out[$pid]),422,'Producto repetido.');
             $p=DB::table('productos')->where('id',$pid)->where('activo',1)->lockForUpdate()->first();abort_unless($p,404,'Producto no disponible.');
             abort_if(DB::table('saldos_inventario as s')->join('presentaciones_productos as pp','pp.id','=','s.presentacion_id')->where('pp.producto_id',$pid)->where('s.cantidad','<>',0)->exists(),409,'Inventario legado pendiente.');
-            abort_if(DB::table('inventario_traspasos_detalle')->where('producto_id',$pid)->whereRaw('(cantidad_despachada-cantidad_recibida-cantidad_regularizada)>0')->exists(),409,'Producto con traspasos en camino.');
+            abort_if(DB::table('inventario_traspasos_detalle')->where('producto_id',$pid)->whereRaw('(cantidad_despachada-cantidad_recibida-cantidad_regularizada)>0')->lockForUpdate()->first(['id']),409,'Producto con traspasos en camino.');
             $s=DB::table('stock')->where('producto_id',$pid)->whereIn('bodega_id',$bids)->orderBy('bodega_id')->lockForUpdate()->get()->keyBy('bodega_id');
             $line=(object)['cantidad_solicitada'=>$i['cantidad'],'cantidad_despachada'=>'0','cantidad_recibida'=>'0','cantidad_regularizada'=>'0'];
             $out[$pid]=(new PlanStockTraspaso())->calcular($m,$line,$modalidad,$this->etapa($modalidad),$i['cantidad'],$s->get($from)??$zero,$s->get($to)??$zero,(string)$p->costo_promedio_ponderado);
@@ -53,10 +53,11 @@ final class TraspasosInventarioControlador extends Controller
             [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,$from,$to,$v['modalidad'],'DESPACHO');
             $old=DB::table('inventario_operaciones')->where('token_creacion',$token)->lockForUpdate()->first();
             if($old){
+                // Leer cabecera y detalle vigentes: el snapshot pudo preceder al bloqueo de contexto.
                 abort_unless($old->clase==='TRASPASO'&&(int)$old->sucursal_id===$sid&&(int)$old->creado_por===$uid&&$old->justificacion===$just,409,'Token de otra solicitud.');
-                $t=DB::table('inventario_traspasos as t')->join('inventario_traspasos_operaciones as x','x.traspaso_id','=','t.id')->where('x.operacion_id',$old->id)->select('t.*')->first();
+                $t=DB::table('inventario_traspasos as t')->join('inventario_traspasos_operaciones as x','x.traspaso_id','=','t.id')->where('x.operacion_id',$old->id)->select('t.*')->lockForUpdate()->first();
                 abort_unless($t&&(int)$t->sucursal_origen_id===$sid&&(int)$t->sucursal_destino_id===$dest&&(int)$t->bodega_origen_id===$from&&(int)$t->bodega_destino_id===$to&&$t->modalidad===$v['modalidad'],409,'Token de otra solicitud.');
-                $d=DB::table('inventario_traspasos_detalle')->where('traspaso_id',$t->id)->get()->keyBy('producto_id');
+                $d=DB::table('inventario_traspasos_detalle')->where('traspaso_id',$t->id)->lockForUpdate()->get()->keyBy('producto_id');
                 abort_unless($d->count()===count($v['items']),409,'Token de otra solicitud.');
                 foreach($v['items'] as $i){$l=$d->get((int)$i['producto_id']);abort_unless($l&&BigDecimal::of($l->cantidad_solicitada)->isEqualTo($i['cantidad']),409,'Token de otra solicitud.');}
                 return ['id'=>(int)$t->id,'operacion_id'=>(int)$old->id,'numero_interno'=>$t->numero_interno,'repetida'=>true];
@@ -162,7 +163,7 @@ final class TraspasosInventarioControlador extends Controller
             if((int)$o->estado_id===$done&&in_array($t->estado,$despacho?['DESPACHADO','PARCIAL','RECIBIDO']:['RECIBIDO'],true)&&$o->token_confirmacion===$token&&(int)$o->confirmado_por===$uid)return ['id'=>$id,'estado_operacion'=>'INV_CONFIRMADA','estado_traspaso'=>$t->estado,'version'=>(int)$o->version];
             abort_unless($t->estado==='BORRADOR'&&$t->guia_despacho_id===null,409,'Traspaso no ejecutable sin validar su documentación.');
             abort_unless((int)$o->estado_id===$approved&&(int)$o->version===(int)$v['version']&&$o->aprobado_por&&(int)$o->aprobado_por!==(int)$o->creado_por,409,'Se requiere aprobación y versión vigente.');
-            abort_if(DB::table('inventario_operaciones')->where('token_confirmacion',$token)->exists(),409,'Token utilizado.');
+            abort_if(DB::table('inventario_operaciones')->where('token_confirmacion',$token)->lockForUpdate()->first(['id']),409,'Token utilizado.');
             [$items,$details,$plans]=$this->revisarGuardado($t,$o,$sid);
             $bases=[];$lector=new LectorBaseValorizadaInventario();
             foreach($items->sortBy('producto_id') as $l){
@@ -233,13 +234,13 @@ final class TraspasosInventarioControlador extends Controller
             if($old){
                 $o=$this->recepcionOperacion($t,(int)$old->id,$sid);
                 abort_unless((int)$o->creado_por===$uid&&$o->justificacion===$just,409,'Token de otra solicitud.');
-                $d=DB::table('inventario_operaciones_detalle')->where('operacion_id',$o->id)->get()->keyBy('producto_id');
+                $d=DB::table('inventario_operaciones_detalle')->where('operacion_id',$o->id)->lockForUpdate()->get()->keyBy('producto_id');
                 abort_unless($d->count()===count($v['items']),409,'Token de otra solicitud.');
                 foreach($v['items'] as $i){$l=$d->get((int)$i['producto_id']);abort_unless($l&&BigDecimal::of($l->cantidad)->isEqualTo($i['cantidad']),409,'Token de otra solicitud.');}
                 return ['id'=>$id,'operacion_id'=>(int)$o->id,'repetida'=>true];
             }
             $pending=$this->estado('INV_PEND_APROBACION');$approved=$this->estado('INV_APROBADA');
-            abort_if(DB::table('inventario_traspasos_operaciones as x')->join('inventario_operaciones as o','o.id','=','x.operacion_id')->where('x.traspaso_id',$id)->where('x.etapa','RECEPCION')->whereIn('o.estado_id',[$pending,$approved])->exists(),409,'Existe una recepción pendiente de resolución.');
+            abort_if(DB::table('inventario_traspasos_operaciones as x')->join('inventario_operaciones as o','o.id','=','x.operacion_id')->where('x.traspaso_id',$id)->where('x.etapa','RECEPCION')->whereIn('o.estado_id',[$pending,$approved])->lockForUpdate()->first(['o.id']),409,'Existe una recepción pendiente de resolución.');
             [$m,$plans]=$this->recepcionPlanes($t,$sid,$v['items']);
             $op=DB::table('inventario_operaciones')->insertGetId(['clase'=>'TRASPASO','sucursal_id'=>$sid,'motivo_id'=>$m->id,'estado_id'=>$pending,'motivo_codigo_snapshot'=>709,'motivo_nombre_snapshot'=>$m->nombre,'regla_snapshot'=>$m->regla,'politica_cpp_snapshot'=>$m->politica_cpp,'justificacion'=>$just,'indicador_traslado_sii'=>5,'revision_tributaria'=>'NO_APLICA','evaluacion_aviso_sii'=>'NO_APLICA','token_creacion'=>$token,'creado_por'=>$uid]);
             DB::table('inventario_operaciones')->where('id',$op)->update(['numero_interno'=>'TRP-OP-'.str_pad((string)$op,8,'0',STR_PAD_LEFT)]);
@@ -288,7 +289,7 @@ final class TraspasosInventarioControlador extends Controller
             $approved=$this->estado('INV_APROBADA');$done=$this->estado('INV_CONFIRMADA');
             if((int)$o->estado_id===$done&&$o->token_confirmacion===$token&&(int)$o->confirmado_por===$uid)return ['id'=>$id,'operacion_id'=>$op,'estado_traspaso'=>$t->estado,'version'=>(int)$o->version];
             abort_unless((int)$o->estado_id===$approved&&(int)$o->version===(int)$v['version']&&$o->aprobado_por&&(int)$o->aprobado_por!==(int)$o->creado_por,409,'Aprobación o versión inválida.');
-            abort_if(DB::table('inventario_operaciones')->where('token_confirmacion',$token)->exists(),409,'Token utilizado.');
+            abort_if(DB::table('inventario_operaciones')->where('token_confirmacion',$token)->lockForUpdate()->first(['id']),409,'Token utilizado.');
             [$details,$plans]=$this->revisarRecepcion($t,$o,$sid);
             foreach($details as $d){
                 $entry=$plans[$d->producto_id];$p=$entry['producto'];$plan=$entry['plan'];$s=$plan['destino'];$l=$entry['line'];

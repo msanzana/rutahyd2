@@ -21,14 +21,18 @@ final class AlcanceTraspasoIntersucursal
     }
     /** Verificar atribución única y actividad actual, incluso al reintentar. */
     public function sucursalBodega(int $bid):int{
-        $rows=DB::table('inventario_bodegas_sucursales as bs')->join('bodegas as b','b.id','=','bs.bodega_id')
-            ->join('sucursales as s','s.id','=','bs.sucursal_id')->where('bs.bodega_id',$bid)
-            ->get(['bs.sucursal_id','b.activo as bodega_activa','s.activo as sucursal_activa']);
+        $q=DB::table('inventario_bodegas_sucursales as bs')->join('bodegas as b','b.id','=','bs.bodega_id')
+            ->join('sucursales as s','s.id','=','bs.sucursal_id')->where('bs.bodega_id',$bid);
+        // En una transacción operacional no usar el snapshot anterior al bloqueo de contexto.
+        if(DB::transactionLevel()>0)$q->lockForUpdate();
+        $rows=$q->get(['bs.sucursal_id','b.activo as bodega_activa','s.activo as sucursal_activa']);
         abort_unless($rows->count()===1&&(int)$rows[0]->bodega_activa===1&&(int)$rows[0]->sucursal_activa===1,404,'Bodega no autorizada.');
         return (int)$rows[0]->sucursal_id;
     }
     public function acreditar(int $sid,int $from,int $to,string $modalidad,string $etapa):array{
-        $origin=$this->sucursalBodega($from);$dest=$this->sucursalBodega($to);
+        $ids=[$from,$to];sort($ids,SORT_NUMERIC);$mapping=[];
+        foreach(array_unique($ids) as $bid)$mapping[$bid]=$this->sucursalBodega($bid);
+        $origin=$mapping[$from];$dest=$mapping[$to];
         abort_unless($sid===($etapa==='RECEPCION'?$dest:$origin),404,'Traspaso no disponible.');
         if($origin!==$dest){
             abort_unless($this->permite($origin,$dest,$from,$to),404,'Bodega no autorizada.');

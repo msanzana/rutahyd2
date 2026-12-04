@@ -1,4 +1,4 @@
-name: Ruta H&D - Integracion compras V109G11D3
+name: Ruta H&D - Rechazos de recepcion V109G12
 on:
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ jobs:
         image: mariadb:11.4
         env:
           MARIADB_ROOT_PASSWORD: ci_local
-          MARIADB_DATABASE: rutahyd_v109g11d3_ci
+          MARIADB_DATABASE: rutahyd_v109g12_ci
         ports:
           - 3306:3306
         options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
@@ -24,13 +24,13 @@ jobs:
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
-      DB_DATABASE: rutahyd_v109g11d3_ci
+      DB_DATABASE: rutahyd_v109g12_ci
       DB_USERNAME: root
       DB_PASSWORD: ci_local
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b280b27dfd3c16d0ab554a27140742a0aa3459a6
+          ref: f5da2cbbbdd12cc1e1f9e3cbe1e0b75b0aa6a29e
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -39,35 +39,29 @@ jobs:
           extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
       - name: Sintaxis y guardas cerradas
         run: |
-          php -l app/Services/PresentacionesComercialesProducto.php
-          php -l app/Http/Controllers/OrdenesCompraControlador.php
-          php -l app/Http/Controllers/RecepcionesBorradorControlador.php
-          php -l tests/presentaciones_compras_v109g11d3.php
-          php -r 'foreach (["productos_presentaciones","productos_impuestos","compras_unidades"] as $f) {if ((require "config/$f.php")!==["habilitado"=>false])exit(1);}'
+          set -euo pipefail
+          for f in app/Services/DistribucionRecepcionCompra.php app/Services/RegularizacionRecepcion.php app/Services/ReferenciaDevolucionCompra.php app/Http/Controllers/OrdenesCompraControlador.php app/Http/Controllers/RecepcionesBorradorControlador.php app/Http/Controllers/ConsolidacionesControlador.php tests/recepcion_rechazos_v109g12.php; do php -l "$f"; done
+          php -r 'foreach (["recepciones_rechazo","productos_presentaciones","productos_impuestos","compras_unidades"] as $f) {if ((require "config/$f.php")!==["habilitado"=>false])exit(1);} $d=require "config/devoluciones.php"; if($d["escrituras"]!==false)exit(1);'
       - name: Instalar dependencias
         run: composer install --no-interaction --prefer-dist --no-progress
-      - name: Probar opciones y calculo OC en MariaDB aislada
+      - name: Recepciones y consolidaciones en MariaDB aislada
         run: |
           set -euo pipefail
-          php tests/presentaciones_compras_v109g11d3.php | tee /tmp/compras.log
-          grep -Fx V109G11D3_OPCIONES_OK /tmp/compras.log
-          grep -Fx V109G11D3_OC_OK /tmp/compras.log
-          grep -Fx V109G11D3_HISTORICO_OK /tmp/compras.log
+          php tests/recepcion_rechazos_v109g12.php | tee /tmp/rechazos.log
+          for marker in RECHAZO_PARCIAL REGULARIZACION CUPO RECHAZO_TOTAL GUARDAS; do grep -Fx "V109G12_${marker}_OK" /tmp/rechazos.log; done
       - uses: actions/checkout@v4
         with:
           repository: msanzana/rutahyd2front
-          ref: 3562cbefcd72ab50b39d8b4e342cb5d2091c5c96
+          ref: 1ca55420bb27f03403ac98253c5b6f0a197297d7
           path: frontend
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Sintaxis y prueba de conversiones nuevas
+      - name: Sintaxis y cache de recepciones
         run: |
           set -euo pipefail
-          for f in ordenes-compra-v55 unidades-compra-v109g11 compras-consultas-v66; do
-            node --check "frontend/assets/js/$f.js"
-            grep -F "$f.js?v=20261203-v109g11d3" frontend/index.html
-          done
-          node frontend/tests/presentaciones_compras_v109g11d3.mjs
-          echo 'Delta OC y sugerencias/precarga: no prueba integral recepcion ni publicacion.'
+          node --check frontend/assets/js/compras-consultas-v66.js
+          grep -F 'compras-consultas-v66.js?v=20261203-v109g12' frontend/index.html
+          echo V109G12_SINTAXIS_FRONT_OK
+          echo 'Rechazos devueltos en entrega; sin cuarentena ni nuevos casos de documentos cero. Sin publicacion.'

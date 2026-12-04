@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Brick\Math\BigDecimal;
 use App\Services\UnidadComercialCompra;
+use App\Services\PresentacionesComercialesProducto;
 use Brick\Math\RoundingMode;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -485,7 +486,15 @@ final class RecepcionesBorradorControlador
                     $units=new UnidadComercialCompra();$units->acreditar($o,true);
                     $previous=$old->get($lineId);$snapshot=[];
                     if($previous)$units->acreditar($previous);
-                    if(isset($line['unidad_comercial']))$snapshot=$units->capturar((int)$o->producto_id,$line['unidad_comercial'],$qd,$qr,$cost,false,(bool)$line['confirmar_cero'],$previous&&isset($previous->presentacion_compra_id)?$previous:$o);
+                    if(isset($line['unidad_comercial'])){
+                        $u=$line['unidad_comercial'];$historic=$previous&&isset($previous->presentacion_compra_id)?$previous:$o;
+                        if(PresentacionesComercialesProducto::habilitado()&&config('compras_unidades.habilitado')===true){
+                            $pres=$u['presentacion_id']??null;
+                            abort_unless((is_int($pres)||is_string($pres))&&preg_match('/^[1-9][0-9]{0,18}$/D',(string)$pres),422,'Presentación inválida.');
+                            if((int)($historic->presentacion_compra_id??0)!==(int)$pres)(new PresentacionesComercialesProducto())->acreditarSeleccionCompra((int)$prov->id,(int)$o->producto_id,(int)$pres);
+                        }
+                        $snapshot=$units->capturar((int)$o->producto_id,$u,$qd,$qr,$cost,false,(bool)$line['confirmar_cero'],$historic);
+                    }
                     else abort_if($previous&&isset($previous->presentacion_compra_id),409,'La recepción tiene una presentación histórica. No puede perderse al editar.');
                     if($this->escala($qd,3)===0)$this->error('detalles','Cada línea incluida debe tener cantidad documentada mayor que cero.');
                     if($this->escala($cost,4)===0&&!$line['confirmar_cero'])$this->error('detalles','Confirme expresamente el costo cero.');

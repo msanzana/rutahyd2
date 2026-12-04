@@ -18,6 +18,7 @@ final class ResolverEvaluacionPerdida
         abort_unless($o->estado_codigo==='INV_CONFIRMADA'&&$o->token_confirmacion!==null&&$o->anulado_por===null&&(int)$o->creado_por>0
             &&(int)$o->aprobado_por>0&&(int)$o->creado_por!==(int)$o->aprobado_por&&(int)$o->confirmado_por>0
             &&$uid!==(int)$o->creado_por&&$uid!==(int)$o->confirmado_por,409,'Revisión exige pérdida confirmada y revisor independiente.');
+        AlcanceAjusteInventario::acreditar($id,$sid);
         $lines=DB::table('inventario_operaciones_detalle')->where('operacion_id',$id)->lockForUpdate()->get();
         abort_unless($lines->isNotEmpty(),409,'Detalle ausente.');
         foreach($lines as $l){

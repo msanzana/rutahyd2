@@ -68,6 +68,7 @@ final class OrdenesCompraControlador extends Controller
             ->get(['d.*','p.sku','p.nombre'])
             ->map(fn($d)=>(array)$d)->all();
         $data['unidades_comerciales_habilitadas']=config('compras_unidades.habilitado')===true;
+        $data['rechazos_habilitados']=\App\Services\DistribucionRecepcionCompra::habilitado();
         $opciones=$this->presentaciones((int)$data['proveedor_id'],array_map(fn($d)=>(int)$d['producto_id'],$data['detalles']));
         foreach($data['detalles'] as &$d){(new UnidadComercialCompra())->acreditar($d,true);$d['presentaciones_compra']=$opciones[(int)$d['producto_id']]??[];}
         unset($d);

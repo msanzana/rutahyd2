@@ -1,442 +1,107 @@
 
-name: Ruta H&D - Activacion protegida V109G9
-
+name: Ruta H&D - Preflight solo lectura V109G23
 on:
   workflow_dispatch:
-    inputs:
-      modo:
-        description: Verificar o publicar
-        required: true
-        type: choice
-        options:
-          - verificar
-          - publicar
-        default: verificar
-
-      confirmacion:
-        description: Solo para publicar escribir PUBLICAR-V109G9
-        required: false
-        type: string
-        default: ''
-
-      verificacion_run:
-        description: ID de verificacion exitosa G9
-        required: false
-        type: string
-        default: ''
-
-      copia_archivada:
-        description: Respaldo G9 guardado externamente
-        required: true
-        type: boolean
-        default: false
-
-      respaldo_g8_archivado:
-        description: Respaldo anterior G8 guardado externamente
-        required: true
-        type: boolean
-        default: false
-
-      aceptacion_g8:
-        description: Continuidad funcional G8 comprobada
-        required: true
-        type: boolean
-        default: false
-
-      requisitos_bd_verificados:
-        description: Requisitos productivos de BD comprobados
-        required: true
-        type: boolean
-        default: false
-
 permissions:
   contents: read
   actions: read
-
 concurrency:
   group: rutahd2-ftps-staging
   cancel-in-progress: false
-
 jobs:
-  publicacion:
-    name: V109G9 - Activacion exclusiva 602
+  auditar:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-
-    env:
-      VERSION: V109G9
-      SOURCE_RUN: '46777201988'
-      ARTIFACT_ID: '15555297877'
-      SCRIPT_COMMIT: '02a6e409a8a41722c5559fcafca6d9fe7cff823a'
-      BACKEND_CANDIDATO: '51e49ef4d4f543a59b8e13bdce827b7925d4a912'
-      MODO: ${{ inputs.modo }}
-      CONFIRMACION: ${{ inputs.confirmacion }}
-      VERIFIED_RUN: ${{ inputs.verificacion_run }}
-      ARCHIVED: ${{ inputs.copia_archivada }}
-      G8_ARCHIVED: ${{ inputs.respaldo_g8_archivado }}
-      G8_ACCEPTED: ${{ inputs.aceptacion_g8 }}
-      DB_VERIFIED: ${{ inputs.requisitos_bd_verificados }}
-
+    timeout-minutes: 35
     steps:
-      - name: Verificar autorizacion y evidencia
+      - name: Verificar evidencia de origen
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
           set -euo pipefail
-
           test "$GITHUB_REPOSITORY" = msanzana/rutahyd2
-          test "$GITHUB_REF" = refs/heads/main
-
-          python3 - <<'PY'
-          from datetime import datetime, timezone
-
-          now=datetime.now(timezone.utc)
-          assert datetime(2026,11,28,8,14,tzinfo=timezone.utc)<=now
-          assert now<datetime(2026,12,28,8,14,tzinfo=timezone.utc)
-          PY
-
-          if [[ "$MODO" == publicar ]]; then
-            test "$CONFIRMACION" = PUBLICAR-V109G9
-            test "$ARCHIVED" = true
-            test "$G8_ARCHIVED" = true
-            test "$G8_ACCEPTED" = true
-            test "$DB_VERIFIED" = true
-
-            [[ "$VERIFIED_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
-            test "$VERIFIED_RUN" != "$GITHUB_RUN_ID"
-
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" \
-              > verificacion.json
-
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-              > actual.json
-
-            python3 - <<'PY'
-          import json, os
-
-          a=json.load(open('verificacion.json'))
-          b=json.load(open('actual.json'))
-
-          assert a['status']=='completed'
-          assert a['conclusion']=='success'
-          assert a['head_branch']=='main'
-          assert a['workflow_id']==b['workflow_id']
-          assert a['event']=='workflow_dispatch'
-          assert a['id']==int(os.environ['VERIFIED_RUN'])
-          PY
-
-            previous_commit=$(jq -r .head_sha verificacion.json)
-            workflow='.github/workflows/rutahd-publicacion.yml'
-
-            test "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$previous_commit" --jq .sha)" = "$(gh api "repos/$GITHUB_REPOSITORY/contents/$workflow?ref=$GITHUB_SHA" --jq .sha)"
-          else
-            test "$MODO" = verificar
-            test -z "$CONFIRMACION"
-            test -z "$VERIFIED_RUN"
-            test "$ARCHIVED" = false
-          fi
-
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" \
-            > origen.json
-
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" \
-            > artefactos.json
-
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46774284777" \
-            > publicacion-g8.json
-
+          gh api repos/msanzana/rutahyd2/actions/runs/47286090860 > origen.json
           python3 - <<'PY'
           import json
-
           r=json.load(open('origen.json'))
-
-          assert r['id']==46777201988
-          assert r['head_sha']=='b59aec4e808ead416b83ecab8bfa52c2c257e0d0'
+          assert r['id']==47286090860
+          assert r['head_sha']=='2126d7ee66f933df93c84f7052e324b72aeb1e36'
           assert r['head_branch']=='main'
-          assert r['status']=='completed'
-          assert r['conclusion']=='success'
-
-          artifacts={
-              a['id']:a
-              for a in json.load(open('artefactos.json'))['artifacts']
-          }
-
-          a=artifacts[15555297877]
-
-          assert a['name']=='rutahd-v109g9-habilitacion'
-          assert a['size_in_bytes']==667
-          assert a['expired'] is False
-          assert a['digest']=='sha256:42877f5992bb7eb402adfc7f47e2ca9b15f547cef5124672d1ef4ed5d344ad3e'
-
-          g8=json.load(open('publicacion-g8.json'))
-
-          assert g8['id']==46774284777
-          assert g8['head_sha']=='5703657c947e83c3d3b0d5973c2008456161a32a'
-          assert g8['status']=='completed'
-          assert g8['conclusion']=='success'
-
-          print('V109G9_EVIDENCIA_OK')
+          assert r['status']=='completed' and r['conclusion']=='success'
+          assert r['event']=='workflow_dispatch'
+          print('G23_EVIDENCIA_OK')
           PY
-
-      - name: Obtener publicador protegido
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ env.SCRIPT_COMMIT }}
+          ref: c1317473f1186d89a8dc458188bf4c86adf750be
           path: fuente-publicador
-          sparse-checkout: deployment/scripts
-          sparse-checkout-cone-mode: false
           persist-credentials: false
-
-      - name: Obtener backend acreditado
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ env.BACKEND_CANDIDATO }}
+          ref: e0a3e5ad037835e7b04614bded2ac0969ef2e022
           path: fuente-backend
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Obtener clave publica de respaldo
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: 31e6c63b18dba39599853bc315e89879c06d0bb5
-          path: fuente-clave
-          sparse-checkout: deployment/keys/rutahd-respaldo-public-20261128.pem
-          sparse-checkout-cone-mode: false
+          repository: msanzana/rutahyd2front
+          ref: 97d51a740d3d331f68e4508fe1c40d47a6afa2b2
+          path: fuente-frontend
+          fetch-depth: 0
           persist-credentials: false
-
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Construir paquete y verificar integridad
-        shell: bash
+      - name: Preparar auditoria
         run: |
           set -euo pipefail
-          umask 077
-
-          test "$(git -C fuente-publicador rev-parse HEAD)" = "$SCRIPT_COMMIT"
-
-          SRC=fuente-publicador/deployment/scripts
-
-          python3 -m py_compile \
-            "$SRC/pub-v109g9-package.py" \
-            "$SRC/pub-v109g9-preflight.py" \
-            "$SRC/pub-v109g9-transaction.py"
-
-          node --check "$SRC/pub-v109g9-http.cjs"
-
-          python3 "$SRC/pub-v109g9-package.py"
-
-          php -l paquete/candidato/backend/config/devoluciones.php
-
-          cp "$SRC/pub-v109g9-preflight.py" \
-            "$RUNNER_TEMP/pub07-preflight.py"
-
-          cp "$SRC/pub-v109g9-transaction.py" \
-            "$RUNNER_TEMP/pub07-transaction.py"
-
-          cp "$SRC/pub-v109g9-http.cjs" \
-            "$RUNNER_TEMP/pub07-http.cjs"
-
-          echo V109G9_INTEGRIDAD_OK
-
-      - name: Obtener respaldo de verificacion anterior
-        if: inputs.modo == 'publicar'
-        uses: actions/download-artifact@v4
-        with:
-          name: rutahd-pub07-respaldo-${{ env.VERSION }}-${{ inputs.verificacion_run }}
-          run-id: ${{ inputs.verificacion_run }}
-          github-token: ${{ github.token }}
-          path: respaldo-verificado
-
-      - name: Obtener resultado de verificacion anterior
-        if: inputs.modo == 'publicar'
-        uses: actions/download-artifact@v4
-        with:
-          name: rutahd-pub07-resultado-${{ inputs.verificacion_run }}
-          run-id: ${{ inputs.verificacion_run }}
-          github-token: ${{ github.token }}
-          path: resultado-verificado
-
-      - name: Preparar entorno aislado
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 -m venv --system-site-packages \
-            "$RUNNER_TEMP/pub06-venv"
-
-          "$RUNNER_TEMP/pub06-venv/bin/python" \
-            -m pip install \
-            --disable-pip-version-check \
-            'pyftpdlib==2.0.1' \
-            'pyOpenSSL==25.1.0'
-
-          command -v google-chrome
-
-          npm install \
-            --prefix "$RUNNER_TEMP/pub07-browser" \
-            --no-audit \
-            --no-fund \
-            playwright-core@1.56.1
-
-      - name: Preflight FTPS y respaldo cifrado
+          test "$(git -C fuente-publicador rev-parse HEAD)" = c1317473f1186d89a8dc458188bf4c86adf750be
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/g23-venv"
+          "$RUNNER_TEMP/g23-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==45.0.7'
+          "$RUNNER_TEMP/g23-venv/bin/python" -m py_compile fuente-publicador/deployment/scripts/pub-v109g23-readonly.py fuente-publicador/deployment/scripts/pub-v109g6d-preflight.py
+      - name: Cotejo FTPS y respaldo cifrado solo lectura
         env:
           FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
-        shell: bash
         run: |
           set -euo pipefail
           set +x
           umask 077
-
-          "$RUNNER_TEMP/pub06-venv/bin/python" \
-            "$RUNNER_TEMP/pub07-preflight.py"
-
-      - name: Conservar respaldo cifrado
-        id: respaldo_nuevo
+          "$RUNNER_TEMP/g23-venv/bin/python" fuente-publicador/deployment/scripts/pub-v109g23-readonly.py
+      - name: Almacenar respaldo cifrado y resultado
+        id: respaldo
         uses: actions/upload-artifact@v4
         with:
-          name: rutahd-pub07-respaldo-${{ env.VERSION }}-${{ github.run_id }}
-          path: respaldo-pub04/
+          name: rutahd-v109g23-respaldo-${{ github.run_id }}
+          path: respaldo-g23/
           retention-days: 30
           if-no-files-found: error
-
-      - name: Evaluar preflight
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-
-          r=json.loads(
-              Path('respaldo-pub04/resultado.json').read_text()
-          )
-
-          with open(
-              os.environ['GITHUB_STEP_SUMMARY'],
-              'a',
-              encoding='utf-8'
-          ) as f:
-
-              f.write('\n## V109G9 - Preflight\n')
-
-              for name in (
-                  'candidates',
-                  'existing',
-                  'absent',
-                  'encrypted_sha256',
-                  'public_key_sha256',
-                  'local_rollback_cases',
-                  'isolated_ftps_rollback_cases',
-              ):
-                  f.write(f'- {name}: {r[name]}\n')
-
-              f.write(f'- Divergencias: {len(r["blockers"])}\n')
-
-              for item in r['blockers']:
-                  f.write(f'  - {item}\n')
-
-          assert r['blockers']==[], 'Preflight bloqueado'
-          assert r['candidates']==1
-          assert r['existing']==1
-          assert r['absent']==0
-          assert len(r['plan'])==1
-          assert r['plan'][0]['path']=='backend/config/devoluciones.php'
-          assert r['plan'][0]['action']=='reemplazar'
-          assert r['local_rollback_cases']==1
-          assert r['isolated_ftps_rollback_cases']==1
-
-          print('V109G9_PREFLIGHT_OK')
-          PY
-
-      - name: Verificar retorno del respaldo almacenado
+      - name: Verificar retorno del artefacto
         env:
           GH_TOKEN: ${{ github.token }}
-          BACKUP_ID: ${{ steps.respaldo_nuevo.outputs.artifact-id }}
-          BACKUP_DIGEST: ${{ steps.respaldo_nuevo.outputs.artifact-digest }}
-        shell: bash
+          BACKUP_ID: ${{ steps.respaldo.outputs.artifact-id }}
+          BACKUP_DIGEST: ${{ steps.respaldo.outputs.artifact-digest }}
         run: |
           set -euo pipefail
-
           [[ "$BACKUP_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           [[ "$BACKUP_DIGEST" =~ ^[a-f0-9]{64}$ ]]
-
-          curl --fail --silent --show-error --location \
-            --proto '=https' \
-            --proto-redir '=https' \
-            --retry 12 \
-            --retry-all-errors \
-            --retry-delay 5 \
-            --retry-max-time 120 \
-            --max-time 120 \
-            --max-filesize 157286400 \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$BACKUP_ID/zip" \
-            --output "$RUNNER_TEMP/respaldo-retorno.zip"
-
-          printf '%s  %s\n' \
-            "$BACKUP_DIGEST" \
-            "$RUNNER_TEMP/respaldo-retorno.zip" \
-            | sha256sum --check --strict
-
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 12 --retry-all-errors --retry-delay 5 --max-time 120 --max-filesize 157286400 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$BACKUP_ID/zip" --output "$RUNNER_TEMP/g23-retorno.zip"
+          printf '%s  %s\n' "$BACKUP_DIGEST" "$RUNNER_TEMP/g23-retorno.zip" | sha256sum --check --strict
           python3 - <<'PY'
-          import os, zipfile
+          import os,json,zipfile,hashlib
           from pathlib import Path
-
-          with zipfile.ZipFile(
-              Path(os.environ['RUNNER_TEMP']) /
-              'respaldo-retorno.zip'
-          ) as z:
-
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'g23-retorno.zip') as z:
               assert z.testzip() is None
-              assert len(z.namelist())==2
-              assert set(z.namelist())=={
-                  'resultado.json',
-                  'respaldo.cifrado.json'
-              }
-
+              assert sorted(z.namelist())==['respaldo.cifrado.json','resultado.json']
               for name in z.namelist():
-                  assert z.read(name)==(
-                      Path('respaldo-pub04') / name
-                  ).read_bytes()
-
-          print('RESPALDO_DURABLE_BYTES_OK')
+                  assert z.read(name)==(Path('respaldo-g23')/name).read_bytes()
+              r=json.loads(z.read('resultado.json'))
+              assert r['encrypted_sha256']==hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()
+              assert r['remote_writes']==0 and r['publication_enabled'] is False
+              assert len(r['plan_hypothetical'])==49
+              assert r['estado']=='AUDITORIA_COMPLETA_PUBLICACION_BLOQUEADA'
+          print('G23_RESPALDO_RETORNO_OK')
+          print('G23_AUDITORIA_OK_PUBLICACION_BLOQUEADA')
           PY
-
-          rm -f "$RUNNER_TEMP/respaldo-retorno.zip"
-
-      - name: Verificar HTTPS y ejecutar modo autorizado
-        env:
-          FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +x
-          umask 077
-
-          "$RUNNER_TEMP/pub06-venv/bin/python" \
-            "$RUNNER_TEMP/pub07-transaction.py"
-
-      - name: Conservar resultado
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rutahd-pub07-resultado-${{ github.run_id }}
-          path: resultado-pub07.json
-          retention-days: 30
-          if-no-files-found: ignore
-
-      - name: Retirar archivos temporales privados
-        if: always()
-        shell: bash
-        run: |
-          rm -rf -- "$RUNNER_TEMP/pub07-private"
-          rm -f -- "$RUNNER_TEMP/respaldo-retorno.zip"

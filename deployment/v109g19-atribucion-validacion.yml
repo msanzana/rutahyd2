@@ -1,0 +1,79 @@
+name: Ruta H&D - Atribucion concurrente V109G19
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db: rutahyd_v109g19_ci
+            script: atribucion_concurrente_v109g19.php
+            markers: V109G19_DESPACHO_REMAPEO_OK V109G19_RECEPCION_REMAPEO_OK V109G19_BASE_GLOBAL_OK V109G19_ADMIN_GUARDA_OK V109G19_GUARDAS_OK
+          - db: rutahyd_v109g15_ci
+            script: cierre_concurrencia_v109g15.php
+            markers: V109G15_CONCURRENCIA_CPP_OK V109G15_IDEMPOTENCIA_OK V109G15_TRASPASO_GUARDA_OK V109G15_HTTP_ACL_OK V109G15_VALIDACION_OK
+          - db: rutahyd_v109g18_ci
+            script: concurrencia_cruzada_v109g18.php
+            markers: V109G18_COMPRA_DESPACHO_OK V109G18_AISLAMIENTO_OK V109G18_DEVOLUCION_RECEPCION_OK V109G18B_CPP_CAMBIADO_OK V109G18_GUARDAS_OK
+          - db: rutahyd_v109g17_ci
+            script: traspasos_concurrencia_v109g17.php
+            markers: V109G17_DESPACHO_CONCURRENTE_OK V109G17_RECEPCION_CONCURRENTE_OK V109G17_GUARDAS_OK
+          - db: rutahyd_v109g16b_ci
+            script: traspaso_api_v109g16b.php
+            markers: V109G16B_HTTP_DESPACHO_OK V109G16B_HTTP_RECEPCION_OK V109G16B_COMPAT_LOCAL_OK V109G16B_VALIDACION_OK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: ${{ matrix.db }}
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: ${{ matrix.db }}
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+      SCRIPT: ${{ matrix.script }}
+      MARKERS: ${{ matrix.markers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 418c0bb79795b5b8807798cd62723f3ae89158e9
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Sintaxis y guardas
+        run: |
+          set -euo pipefail
+          php -l app/Services/AlcanceTraspasoIntersucursal.php
+          php -l app/Services/LectorBaseValorizadaInventario.php
+          php -l "tests/$SCRIPT"
+          php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; $d=require "config/devoluciones.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false||$d["escrituras"]!==false)exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validar concurrencia cruzada
+        run: |
+          set -euo pipefail
+          php "tests/$SCRIPT" | tee /tmp/g19.log
+          for marker in $MARKERS; do
+            grep -Fx "$marker" /tmp/g19.log
+          done
+          echo 'V109G19_SUITE_OK'
+          echo 'Sin publicacion productiva ni cambios DDL productivos.'

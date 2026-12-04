@@ -79,6 +79,7 @@ function state21():string{
  return json_encode($out,JSON_THROW_ON_ERROR);
 }
 $before=state21();
+foreach([1,2,3] as $uid){$own=$uid===2?2:1;$b=$q->bodegas(req21($uid))->getData(true);check21(array_map(fn($row)=>(int)$row['id'],$b)===[$own],'Buscador de bodegas aislado');}
 foreach([[$g,0],[$q,10]] as [$ctrl,$off]){
  foreach([1,2,3] as $uid){
   $own=$uid===2?2:1;

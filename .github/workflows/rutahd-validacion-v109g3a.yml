@@ -1,10 +1,10 @@
-name: Ruta H&D - API e interfaz traspasos V109G16B2
+name: Ruta H&D - Concurrencia traspasos y navegador V109G17
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  validar:
+  concurrencia:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -12,7 +12,7 @@ jobs:
         image: mariadb:11.4
         env:
           MARIADB_ROOT_PASSWORD: ci_local
-          MARIADB_DATABASE: rutahyd_v109g16b_ci
+          MARIADB_DATABASE: rutahyd_v109g17_ci
         ports:
           - 3306:3306
         options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
@@ -25,13 +25,13 @@ jobs:
       DB_CONNECTION: mysql
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
-      DB_DATABASE: rutahyd_v109g16b_ci
+      DB_DATABASE: rutahyd_v109g17_ci
       DB_USERNAME: root
       DB_PASSWORD: ci_local
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c92336967738019a52137203a4d464639b59f336
+          ref: 0608ce4031dd02613ccc52db2c7d42f45e6bd79f
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
@@ -41,15 +41,23 @@ jobs:
       - name: Sintaxis y guardas
         run: |
           set -euo pipefail
-          for f in app/Services/HabilitacionTraspasos.php app/Http/Middleware/AutorizarTraspasoInterno.php app/Http/Controllers/TraspasosConsultasControlador.php tests/traspaso_api_v109g16b.php; do php -l "$f"; done
+          php -l tests/traspasos_concurrencia_v109g17.php
           php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false)exit(1);'
       - name: Instalar dependencias
         run: composer install --no-interaction --prefer-dist --no-progress
-      - name: HTTP real con permisos y JWT en MariaDB aislada
+      - name: Concurrencia y atribucion de bodegas
         run: |
           set -euo pipefail
-          php tests/traspaso_api_v109g16b.php | tee /tmp/g16b.log
-          for marker in HTTP_DESPACHO HTTP_RECEPCION COMPAT_LOCAL VALIDACION; do grep -Fx "V109G16B_${marker}_OK" /tmp/g16b.log; done
+          php tests/traspasos_concurrencia_v109g17.php | tee /tmp/g17.log
+          for marker in DESPACHO_CONCURRENTE RECEPCION_CONCURRENTE GUARDAS; do grep -Fx "V109G17_${marker}_OK" /tmp/g17.log; done
+  navegador:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0608ce4031dd02613ccc52db2c7d42f45e6bd79f
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: msanzana/rutahyd2front
@@ -59,10 +67,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Sintaxis y cache interfaz
+      - name: Instalar Chromium para prueba aislada
+        run: |
+          set -euo pipefail
+          npm install --prefix /tmp/g17-browser --no-save --package-lock=false playwright@1.51.1
+          /tmp/g17-browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Comprobar DOM real de interfaz con API simulada
         run: |
           set -euo pipefail
           node --check frontend/assets/js/inventario-v104.js
-          grep -F 'inventario-v104.js?v=20261204-v109g16b' frontend/index.html
-          echo V109G16B_SINTAXIS_FRONT_OK
-          echo 'Validacion HTTP y sintaxis; no prueba DOM, concurrencia de traspasos, transporte externo ni publicacion.'
+          PLAYWRIGHT_MODULE=/tmp/g17-browser/node_modules/playwright node tests/traspasos_dom_v109g17.cjs frontend | tee /tmp/g17-dom.log
+          for marker in DOM_ORIGEN DOM_DESTINO DOM_GUARDAS; do grep -Fx "V109G17_${marker}_OK" /tmp/g17-dom.log; done
+          echo 'DOM de traspasos con respuestas simuladas; no fullstack navegador, no publicacion.'

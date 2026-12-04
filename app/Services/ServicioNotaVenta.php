@@ -28,6 +28,7 @@ final class ServicioNotaVenta
             foreach($datos['detalles'] as $detalle){
                 $presentacion=$this->presentaciones->buscar((int)$detalle['presentacion_id']);
                 if(!$presentacion || !$presentacion->activo)throw ValidationException::withMessages(['detalles'=>'Presentación inexistente o inactiva']);
+                (new PresentacionPrincipalLegada())->acreditar((int)$presentacion->producto_id,(int)$presentacion->id);
                 $cantidad=(float)$detalle['cantidad_solicitada'];
                 $tarifa=$this->listasPrecios->precioEfectivoCliente(
                     (int)$datos['cliente_id'],(int)$presentacion->producto_id);

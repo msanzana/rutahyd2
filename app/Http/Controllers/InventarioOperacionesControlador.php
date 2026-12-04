@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Services\AlcanceAjusteInventario;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Brick\Math\BigDecimal;
@@ -14,9 +15,7 @@ final class InventarioOperacionesControlador extends Controller
         return (int)app(\App\Services\ContextoCompras::class)->resolver($r,$lock)->id;
     }
     private function bodegaContexto(int $id,int $sucursal,bool $lock=false): void {
-        $q=DB::table('inventario_bodegas_sucursales')->where('bodega_id',$id)->where('sucursal_id',$sucursal);
-        if($lock)$q->lockForUpdate();
-        abort_unless($q->first(),409,'Bodega sin asignación a la sucursal seleccionada.');
+        AlcanceAjusteInventario::bodega($id,$sucursal,$lock,409);
     }
     private const RAPIDOS=[201,203,207];
     private const REGLAS=[201=>['CORREGIR_DESPACHO_SKU','HISTORICO'],203=>['CORREGIR_DESPACHO_BODEGA','CONSERVAR'],207=>['DESPACHO_NO_REALIZADO','HISTORICO']];
@@ -61,8 +60,8 @@ final class InventarioOperacionesControlador extends Controller
             return ['id'=>$id,'nombre'=>$name,'activo'=>(int)$v['activo']];
         },3));
     }
-    private function original(int $id,bool $lock=false) {
-        $q=DB::table('kardex')->where('id',$id);if($lock)$q->lockForUpdate();$k=$q->first();abort_unless($k,404,'Movimiento no encontrado.');
+    private function original(int $id,int $sid,bool $lock=false) {
+        $q=DB::table('kardex')->where('id',$id)->where('sucursal_id',$sid);if($lock)$q->lockForUpdate();$k=$q->first();abort_unless($k,404,'Movimiento no encontrado.');
         $n=$this->decimal($k->cantidad_documento);
         abort_unless((int)$k->tipo_movimiento===2&&in_array($k->origen_tipo,['VENTA','NOTA_VENTA','DESPACHO'],true)&&$n->isPositive()
           &&$this->decimal($k->cantidad_anterior)->minus($k->cantidad_actual)->isEqualTo($n)
@@ -93,7 +92,7 @@ final class InventarioOperacionesControlador extends Controller
         return response()->json(DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->where('bs.sucursal_id',$sid)->where('b.activo',1)->orderBy('b.nombre')->get(['b.id','b.nombre']));
     }
     public function origen(Request $r,int $id) {
-        $sid=$this->contexto($r);$k=$this->original($id);abort_unless((int)$k->sucursal_id===$sid,404);$this->bodegaContexto((int)$k->bodega_id,$sid);
+        $sid=$this->contexto($r);$k=$this->original($id,$sid);abort_unless((int)$k->sucursal_id===$sid,404);$this->bodegaContexto((int)$k->bodega_id,$sid);
         return response()->json(['id'=>$k->id,'producto_id'=>$k->producto_id,'bodega_id'=>$k->bodega_id,'cantidad'=>$k->cantidad_documento,'tipo_documento_id'=>$k->tipo_documento_id,'folio'=>$k->folio_documento,'producto'=>DB::table('productos')->where('id',$k->producto_id)->value('nombre'),'bodega'=>DB::table('bodegas')->where('id',$k->bodega_id)->value('nombre')]);
     }
     private function motivo(int $codigo) {
@@ -122,7 +121,7 @@ final class InventarioOperacionesControlador extends Controller
             $sid=$this->contexto($r,true);
             $old=DB::table('inventario_operaciones')->where('token_creacion',$v['token_creacion'])->lockForUpdate()->first();
             if($old){abort_unless((int)$old->sucursal_id===$sid,409,'Token de otra sucursal.');$target=DB::table('inventario_operaciones_detalle')->where('operacion_id',$old->id)->where('numero_linea',2)->first();$code=(int)$v['motivo_codigo'];abort_unless((int)$old->creado_por===$user&&(int)$old->motivo_codigo_snapshot===$code&&(int)$old->referencia_kardex_id===(int)$v['kardex_id']&&$old->justificacion===trim($v['justificacion'])&&($code!==201||(int)($target->producto_id??0)===(int)($v['producto_real_id']??0))&&($code!==203||(int)($target->bodega_id??0)===(int)($v['bodega_real_id']??0)),409,'Token ya utilizado para otra solicitud.');return ['id'=>$old->id,'numero_interno'=>$old->numero_interno];}
-            $k=$this->original((int)$v['kardex_id'],true);abort_unless((int)$k->sucursal_id===$sid,404);$m=$this->motivo((int)$v['motivo_codigo']);
+            $k=$this->original((int)$v['kardex_id'],$sid,true);abort_unless((int)$k->sucursal_id===$sid,404);$m=$this->motivo((int)$v['motivo_codigo']);
             $lines=$this->plan($k,(int)$m->codigo,isset($v['producto_real_id'])?(int)$v['producto_real_id']:null,isset($v['bodega_real_id'])?(int)$v['bodega_real_id']:null);
             foreach($lines as $line)$this->bodegaContexto((int)$line['bodega_id'],$sid,true);
             abort_if(DB::table('inventario_operaciones')->where('referencia_kardex_id',$k->id)->whereNotIn('estado_id',[$this->estado('INV_ANULADA')])->exists(),409,'Ya existe una regularización de este movimiento.');
@@ -136,7 +135,7 @@ final class InventarioOperacionesControlador extends Controller
         },3),201);
     }
     private function base(int $sid) {
-        return DB::table('inventario_operaciones as o')->join('estados as e','e.id','=','o.estado_id')->select('o.*','e.codigo as estado_codigo','e.nombre as estado_nombre')->where('o.clase','AJUSTE_RAPIDO')->where('o.sucursal_id',$sid);
+        return AlcanceAjusteInventario::limitar(DB::table('inventario_operaciones as o')->join('estados as e','e.id','=','o.estado_id')->select('o.*','e.codigo as estado_codigo','e.nombre as estado_nombre')->where('o.clase','AJUSTE_RAPIDO')->where('o.sucursal_id',$sid), $sid);
     }
     public function listar(Request $r) {
         $v=$r->validate(['buscar'=>'nullable|string|max:120','page'=>'nullable|integer|min:1']);$q=$this->base($this->contexto($r));
@@ -145,9 +144,13 @@ final class InventarioOperacionesControlador extends Controller
         return response()->json($q->orderByDesc('o.id')->paginate(25));
     }
     public function ver(Request $r,int $id) {
-        $o=$this->base($this->contexto($r))->where('o.id',$id)->first();abort_unless($o,404);
-        $lines=DB::table('inventario_operaciones_detalle as d')->join('productos as p','p.id','=','d.producto_id')->join('bodegas as b','b.id','=','d.bodega_id')->leftJoin('stock as s',fn($j)=>$j->on('s.producto_id','=','d.producto_id')->on('s.bodega_id','=','d.bodega_id'))->where('d.operacion_id',$id)->orderBy('d.numero_linea')->select('d.*','p.nombre as producto','p.sku','b.nombre as bodega','s.disponible','s.cantidad_fisica')->get();
-        return response()->json(['operacion'=>$o,'detalles'=>$lines]);
+        return DB::transaction(function()use($r,$id){
+        $sid=$this->contexto($r,true);
+        $o=$this->base($sid)->where('e.codigo','<>','INV_ANULADA')->where('o.id',$id)->lockForUpdate()->first();abort_unless($o,404);
+        AlcanceAjusteInventario::acreditar($id,$sid);
+        $lines=DB::table('inventario_operaciones_detalle as d')->join('productos as p','p.id','=','d.producto_id')->join('bodegas as b','b.id','=','d.bodega_id')->leftJoin('stock as s',fn($j)=>$j->on('s.producto_id','=','d.producto_id')->on('s.bodega_id','=','d.bodega_id'))->where('d.operacion_id',$id)->orderBy('d.numero_linea')->lockForUpdate()->select('d.*','p.nombre as producto','p.sku','b.nombre as bodega','s.disponible','s.cantidad_fisica')->get();
+        return response()->json(['operacion'=>$o,'detalles'=>$lines])->header('Cache-Control','private, no-store');
+        },3);
     }
     public function aprobar(Request $r,int $id) {return $this->transicion($r,$id,'INV_PEND_APROBACION','INV_APROBADA','APROBAR');}
     public function anular(Request $r,int $id) {return $this->transicion($r,$id,'INV_PEND_APROBACION','INV_ANULADA','ANULAR');}
@@ -158,7 +161,7 @@ final class InventarioOperacionesControlador extends Controller
             $o=DB::table('inventario_operaciones')->where('sucursal_id',$sid)->where('id',$id)->where('clase','AJUSTE_RAPIDO')->lockForUpdate()->first();abort_unless($o,404);
             $a=(int)$o->estado_id;$b=$this->estado($to);$permitted=$action==='ANULAR'?[$this->estado('INV_PEND_APROBACION'),$this->estado('INV_APROBADA')]:[$this->estado($from)];abort_unless(in_array($a,$permitted,true)&&(int)$o->version===(int)$v['version'],409,'Estado o versión cambió.');
             $data=['estado_id'=>$b,'version'=>$o->version+1];
-            if($action==='APROBAR'){$this->motivo((int)$o->motivo_codigo_snapshot);$k=$this->original((int)$o->referencia_kardex_id);abort_unless((int)$k->sucursal_id===$sid,409,'Origen de otra sucursal.');foreach(DB::table('inventario_operaciones_detalle')->where('operacion_id',$id)->get() as $line)$this->bodegaContexto((int)$line->bodega_id,$sid,true);$data+=['aprobado_por'=>$user,'aprobado_en'=>now()];}
+            if($action==='APROBAR'){$this->motivo((int)$o->motivo_codigo_snapshot);$k=$this->original((int)$o->referencia_kardex_id,$sid,true);abort_unless((int)$k->sucursal_id===$sid,409,'Origen de otra sucursal.');foreach(DB::table('inventario_operaciones_detalle')->where('operacion_id',$id)->get() as $line)$this->bodegaContexto((int)$line->bodega_id,$sid,true);$data+=['aprobado_por'=>$user,'aprobado_en'=>now()];}
             else $data+=['anulado_por'=>$user,'anulado_en'=>now(),'motivo_anulacion'=>trim($v['motivo'])];
             DB::table('inventario_operaciones')->where('id',$id)->update($data);$this->historial($id,$a,$b,$user,$action,trim($v['motivo']));return ['id'=>$id,'estado'=>$to];
         },3));
@@ -172,7 +175,7 @@ final class InventarioOperacionesControlador extends Controller
             if((int)$o->estado_id===$done&&$o->token_confirmacion===$v['token_confirmacion'])return ['id'=>$id,'estado'=>'INV_CONFIRMADA'];
             abort_unless((int)$o->estado_id===$approved&&(int)$o->version===(int)$v['version']&&$o->aprobado_por,409,'Se requiere aprobación y versión vigente.');
             $code=(int)$o->motivo_codigo_snapshot;$m=$this->motivo($code);abort_unless($o->regla_snapshot===$m->regla&&$o->politica_cpp_snapshot===$m->politica_cpp,409,'Regla de motivo modificada.');
-            $k=$this->original((int)$o->referencia_kardex_id,true);abort_unless((int)$k->sucursal_id===$sid,409,'Origen de otra sucursal.');
+            $k=$this->original((int)$o->referencia_kardex_id,$sid,true);abort_unless((int)$k->sucursal_id===$sid,409,'Origen de otra sucursal.');
             $lines=DB::table('inventario_operaciones_detalle')->where('operacion_id',$id)->orderBy('numero_linea')->lockForUpdate()->get();
             $next=$lines->get(1);$expected=$this->plan($k,$code,$code===201?(int)($next->producto_id??0):null,$code===203?(int)($next->bodega_id??0):null);
             abort_unless(count($expected)===$lines->count(),409,'Detalle de operación inválido.');

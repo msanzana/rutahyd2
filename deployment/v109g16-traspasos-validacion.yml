@@ -1,0 +1,55 @@
+name: Ruta H&D - Motor traspasos intersucursal V109G16
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: rutahyd_v109g16_ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: rutahyd_v109g16_ci
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: add478e47ccb6a3af5ae25c7f6df6bfcf5d18ce5
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Sintaxis y guardas
+        run: |
+          set -euo pipefail
+          php -l app/Services/AlcanceTraspasoIntersucursal.php
+          php -l app/Http/Controllers/TraspasosInventarioControlador.php
+          php -l tests/traspaso_intersucursal_v109g16.php
+          php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false)exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Despacho y recepcion por etapas con compra concurrente en el tiempo
+        run: |
+          set -euo pipefail
+          php tests/traspaso_intersucursal_v109g16.php | tee /tmp/g16.log
+          for marker in DESPACHO RECEPCION_CPP GUARDAS; do grep -Fx "V109G16_${marker}_OK" /tmp/g16.log; done
+          echo 'Motor aislado; pares mismo recinto sinteticos. No rutas HTTP, DOM, transporte externo ni publicacion.'

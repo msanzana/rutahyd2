@@ -311,7 +311,7 @@ function purchase16($c,array $payload,int $oc,int $sid,int $uid,int $qty,int $co
  $v=val($c->revisar(req([],$uid),$id));check($v['cierre_directo'],'Compra directa');
  $c->confirmar(req(confirmPayload($v),$uid),$id);return $id;
 }
-purchase16($c,$payload,2,1,8,400);
+purchase16($c,$payload,2,1,1,8,400);
 $input=['bodega_origen_id'=>1,'bodega_destino_id'=>2,'modalidad'=>'DESPACHO_RECEPCION','items'=>[['producto_id'=>1,'cantidad'=>'4']],'justificacion'=>'Traspaso entre sucursales CI','token_creacion'=>(string)Str::uuid()];
 reject(fn()=>$tr->crear(req($input,1)),404);
 config(['traspasos.escrituras'=>true,'traspasos_intersucursal.habilitado'=>true,'traspasos_intersucursal.pares_recinto_verificados'=>[['sucursal_origen'=>1,'sucursal_destino'=>2,'origen'=>1,'destino'=>2]]]);

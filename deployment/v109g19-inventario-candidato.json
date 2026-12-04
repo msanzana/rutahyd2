@@ -1,0 +1,309 @@
+{
+  "version": "V109G19",
+  "purpose": "Inventario candidato acumulado, NO autorización de publicar; base Git G8, no cotejo remoto.",
+  "database": "DDL manual excluido",
+  "guardas": "cerradas",
+  "repositories": [
+    {
+      "repo": "msanzana/rutahyd2",
+      "base": "1a0b28a972c09bf5f18d27e3cf045ea2d30abf4a",
+      "head": "418c0bb79795b5b8807798cd62723f3ae89158e9",
+      "files": [
+        {
+          "path": "app/Http/Controllers/ComprasConsultasControlador.php",
+          "status": "modified",
+          "base_blob": "68d940b63ead81ab2a1a1817dab15c85b6cd89cc",
+          "candidate_blob": "d8a1bd0ecbcea233bae5477511b2b2e92998f5e2",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Controllers/ConsolidacionesControlador.php",
+          "status": "modified",
+          "base_blob": "12c2dc4c33464b35a746be355ecb246b13989479",
+          "candidate_blob": "11df60466d0f05bd82689d7347ff9dfc1d84cf73",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Controllers/DevolucionesInventarioControlador.php",
+          "status": "modified",
+          "base_blob": "2918934f481ce5ac109e801c1a1a8603a2dd3a44",
+          "candidate_blob": "987c3409128bcc42615eeee42d0584ab160b5f6c",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Controllers/OrdenesCompraControlador.php",
+          "status": "modified",
+          "base_blob": "663d9bcbc08e63732197ffce3cb8186c3783f1e9",
+          "candidate_blob": "2032e3382621dd0d37cd5ecaa9a717ae8233475f",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Controllers/ProductoComercialControlador.php",
+          "status": "modified",
+          "base_blob": "baf5df500b92ec5a2a37e6f8156bba342a9611ba",
+          "candidate_blob": "db3eef76ae0f2ca9fc1bb57b6d2ac0675a3d734a",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Controllers/ProductosProveedoresControlador.php",
+          "status": "modified",
+          "base_blob": "a8428c09833e6de511ed2c8867fdc18ac7d74428",
+          "candidate_blob": "e5c32bd7c8c622f78bfa6a9826e22b1100dfcbcf",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Controllers/RecepcionesBorradorControlador.php",
+          "status": "modified",
+          "base_blob": "05e17189b2bd925d7db5d2f3bc9ced99f0bdb903",
+          "candidate_blob": "085487e90a8e99ee871d4c5abcae6c242b15e41d",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Controllers/TraspasosConsultasControlador.php",
+          "status": "modified",
+          "base_blob": "1233b78df828db834d6098eab3222d0e19c647fe",
+          "candidate_blob": "aa5564d01669029466f1cf76b10fc72e17e06ade",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Controllers/TraspasosInventarioControlador.php",
+          "status": "modified",
+          "base_blob": "6a63c9d44b085855d8963498a068a7f7160fc887",
+          "candidate_blob": "40d1e3b4513ab965fe829bf1aecd69dd57004cd4",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Http/Middleware/AutorizarTraspasoInterno.php",
+          "status": "modified",
+          "base_blob": "7bd2e252a9ab87cf6f5a7a357c56d068b39795be",
+          "candidate_blob": "0220ab488c2e9fc307bedf6753499cb3254c5732",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/AlcanceTraspasoIntersucursal.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "f671526a604e871ad1367b28ea1889ba94b410f0",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/ContextoCompras.php",
+          "status": "modified",
+          "base_blob": "f91a4051ae911692175539f45c94b1d5d1530d95",
+          "candidate_blob": "2450e89abdabe7625de80cad74612cb9103bcd2c",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/DistribucionRecepcionCompra.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "6f325ca3ba527f6b48a3d9537cd16ed6cfbaa66b",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/DocumentosEspecialesCompra.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "36c5968148a126f71e1f4daf127b3629089d35cb",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/HabilitacionTraspasos.php",
+          "status": "modified",
+          "base_blob": "797567079695cc2ffc32802991238ec7d1730068",
+          "candidate_blob": "f6690fb8ed4bc5adcc28124a5ba97bcf8401f99f",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/ImpuestosProducto.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "def45229fef905df45f93c1bf0cb8af0cec45d2c",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/LectorBaseValorizadaInventario.php",
+          "status": "modified",
+          "base_blob": "b2a7fb0c0059f3f2d76b76c0c8cb1531dae857f2",
+          "candidate_blob": "372afbc0bd74b6c1f3e85941553349914fa5fb31",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/PdfOrdenCompra.php",
+          "status": "modified",
+          "base_blob": "1eabc586df6e0a8690d2e1ec32fd3abc84c37c46",
+          "candidate_blob": "75236e686dd523dfe91e2e276303f78c5b006366",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/PdfRecepcionCompra.php",
+          "status": "modified",
+          "base_blob": "dd2287a415be3fe6adb5357975cc14f0588a84c3",
+          "candidate_blob": "5ae7dd909b4257193c70aa26e89eef9078c9c071",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/PresentacionPrincipalLegada.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "e74d91d66f5cad1c98aee78d6e9d48530ee201e7",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/PresentacionesComercialesProducto.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "18e6e23de0c09fcc05c283c874094569737a1848",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/ReferenciaDevolucionCompra.php",
+          "status": "modified",
+          "base_blob": "cb40ce6f5ddae402a139e83630a40db46449aa95",
+          "candidate_blob": "41a951cc946ae7c5a79190551f5a6aa1788a7801",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/RegularizacionRecepcion.php",
+          "status": "modified",
+          "base_blob": "e3057d32dfcf6a11ce8540715f97f7ff599f78cf",
+          "candidate_blob": "bbd336d9eafec4d369137fbb47f3f4c834673e19",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/ServicioNotaVenta.php",
+          "status": "modified",
+          "base_blob": "b00af4f00b7211de64399446974a0af7d527dcd9",
+          "candidate_blob": "a5d28fea3cba6467ce6e5b5170f1bb1e30c5cc3e",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/ServicioTrasladoInventario.php",
+          "status": "modified",
+          "base_blob": "c0ae9929e8668743f3b6cba82030cfda1cc84385",
+          "candidate_blob": "80ebe405cbb69a37faa2ef16a9b4b01ebba43f8f",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "app/Services/UnidadComercialCompra.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "840df77becc7e38c8f18aacf2f9246aa61327dfa",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "config/compras_especiales.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "d449dfd01c7c0639e328c5270a8158dda7e757ee",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "config/compras_multisucursal.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "f28c502eaf22764626761da0bf77e97839e9f292",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "config/compras_unidades.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "58d3d1813d53b917af26c429ae5e718317c0bdef",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "config/productos_impuestos.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "a045245bb50955e89c58e2d1e70115b1a311930f",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "config/productos_presentaciones.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "44a7b836a23d723d358cb7e334e425da82d7e203",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "config/recepciones_rechazo.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "b30bde15f1cfba42b5f52f2f62caf3ec680c3354",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "config/traspasos_intersucursal.php",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "99b2baf5a4df5984c8ae935f0423d62704b4e03d",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        }
+      ]
+    },
+    {
+      "repo": "msanzana/rutahyd2front",
+      "base": "23a20c2104be39c99ddf29857fb11d081bc9d601",
+      "head": "97d51a740d3d331f68e4508fe1c40d47a6afa2b2",
+      "files": [
+        {
+          "path": "assets/js/catalogos-api.js",
+          "status": "modified",
+          "base_blob": "7aa9fbc6eaaa0f27a031d9918f98052b32a07b06",
+          "candidate_blob": "bbc0f1228cea589c1375ecfd3407caaeeb4932a8",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "assets/js/compras-consultas-v66.js",
+          "status": "modified",
+          "base_blob": "82cfc0af3027c81fd76d70e6f50ad72a827a4757",
+          "candidate_blob": "e171adf2a1933fc18ad9ae89056765b9d57b67ca",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "assets/js/inventario-v104.js",
+          "status": "modified",
+          "base_blob": "83b1c8f5b6a83a6ca41d005af4fab59e4e979d3f",
+          "candidate_blob": "f9ec8f7833c662f3a20c691f20617fd063cf63b1",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "assets/js/ordenes-compra-v55.js",
+          "status": "modified",
+          "base_blob": "a4cf35270b46e14de79cdd3ce5bedb061b366bc7",
+          "candidate_blob": "86a40251e3dbbe97f4bcd7595cee1176d8c5e0d6",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "assets/js/productos-remotos.js",
+          "status": "modified",
+          "base_blob": "1f68236b181065a0cf5f28c22e93d3ec09e62d9e",
+          "candidate_blob": "5f0cabf749e15e2e3ec189690b428b3b5ca75268",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "assets/js/proveedores-productos.js",
+          "status": "modified",
+          "base_blob": "a3b4df91add47ba3f9a4cb52eeafd5cddfc4c746",
+          "candidate_blob": "7c371c93f5a4550ab210db22506f1e5e2b837787",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "assets/js/unidades-compra-v109g11.js",
+          "status": "added",
+          "base_blob": null,
+          "candidate_blob": "b415e5820d153ea44b40cacb3a278c03304f0e04",
+          "policy": "REVIEW_AND_ALLOWLIST"
+        },
+        {
+          "path": "index.html",
+          "status": "modified",
+          "base_blob": "1961c309057ebd530be885eddb55b1634872f0b8",
+          "candidate_blob": "111ab642c9c0adc3a4fb621fa4c57fef63ddc98c",
+          "policy": "MERGE_SCRIPT_TAGS_ONLY"
+        }
+      ]
+    }
+  ]
+}

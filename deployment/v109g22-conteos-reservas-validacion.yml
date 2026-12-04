@@ -1,0 +1,84 @@
+name: Ruta H&D - Conteos reservas y revision V109G22
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db: rutahyd_v109g22d_ci
+            script: conteos_documentos_v109g22.php
+            markers: V109G22_CONTEOS_OK V109D5_DOCUMENTOS_OK
+          - db: rutahyd_v109g22e_ci
+            script: reserva_pdf_v109g22.php
+            markers: V109G22_RESERVAS_OK V109E5B2_PDF_RESERVA_OK
+          - db: rutahyd_v109g22f_ci
+            script: perdidas_revision_v109g22.php
+            markers: V109G22_TRIBUTARIA_OK V109F6A_REVISION_TRIBUTARIA_OK
+          - db: rutahyd_v109e5a_ci
+            script: reserva_consultas_v109e5a.php
+            markers: V109E5A_CONSULTAS_OK
+          - db: rutahyd_v109e6a_ci
+            script: reserva_integracion_v109e6a.php
+            markers: V109E6A_BARRERAS_OK
+          - db: rutahyd_v109f4c1_ci
+            script: perdidas_revision_v109f4c1.php
+            markers: V109F4C1_REVISION_OK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: ${{ matrix.db }}
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: ${{ matrix.db }}
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+      SCRIPT: ${{ matrix.script }}
+      MARKERS: ${{ matrix.markers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e0a3e5ad037835e7b04614bded2ac0969ef2e022
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, pcntl, posix, iconv
+      - name: Sintaxis y guardas
+        run: |
+          set -euo pipefail
+          php -l app/Http/Controllers/ConteosInventarioControlador.php
+          php -l app/Http/Controllers/ReservasConsultasControlador.php
+          php -l app/Http/Controllers/RevisionTributariaPerdidasControlador.php
+          php -l app/Services/ResolverEvaluacionPerdida.php
+          php -l "tests/$SCRIPT"
+          php -r '$c=require "config/traspasos_intersucursal.php"; $t=require "config/traspasos.php"; $m=require "config/compras_multisucursal.php"; $d=require "config/devoluciones.php"; if($c["habilitado"]!==false||$c["pares_recinto_verificados"]!==[]||$t["escrituras"]!==false||$m["habilitado"]!==false||$d["escrituras"]!==false)exit(1);'
+      - name: Instalar dependencias
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validar aislamiento y regresiones
+        run: |
+          set -euo pipefail
+          php "tests/$SCRIPT" | tee /tmp/g22.log
+          for marker in $MARKERS; do
+            grep -Fx "$marker" /tmp/g22.log
+          done
+          echo 'V109G22_SUITE_OK'
+          echo 'Sin publicacion productiva ni cambios DDL productivos.'

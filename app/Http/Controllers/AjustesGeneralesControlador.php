@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\ContextoCompras;
 use App\Services\PlanAjusteGeneral;
 use Illuminate\Http\Request;
+use App\Services\AlcanceAjusteInventario;
 use Illuminate\Support\Facades\DB;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Str;
@@ -50,6 +51,7 @@ class AjustesGeneralesControlador extends Controller
               ->where('m.codigo',$v['motivo_codigo'])->where('m.activo',1)->where('g.activo',1)->where('t.activo',1)
               ->select('m.*','g.codigo as grupo_codigo','t.naturaleza','t.codigo as tipo_codigo')->lockForUpdate()->first();
             abort_unless($m&&$m->tipo_codigo===$m->naturaleza,409,'Motivo o tipo de movimiento no disponible.');
+            AlcanceAjusteInventario::bodega((int)$v['bodega_id'],$sid,true);
             $b=DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')
               ->where('b.id',$v['bodega_id'])->where('bs.sucursal_id',$sid)->where('b.activo',1)
               ->select('b.id','b.nombre')->lockForUpdate()->first();
@@ -126,7 +128,7 @@ class AjustesGeneralesControlador extends Controller
         return response()->json($result,$result['repetida']?200:201)->header('Cache-Control','no-store');
     }
     private function base(int $sid){
-        return DB::table('inventario_operaciones as o')->join('estados as e','e.id','=','o.estado_id')->where('o.clase','AJUSTE')->whereIn('o.motivo_codigo_snapshot',$this->codigos())->where('o.sucursal_id',$sid)->where('e.codigo','<>','INV_ANULADA')->select('o.*','e.codigo as estado_codigo','e.nombre as estado_nombre');
+        return AlcanceAjusteInventario::limitar(DB::table('inventario_operaciones as o')->join('estados as e','e.id','=','o.estado_id')->where('o.clase','AJUSTE')->whereIn('o.motivo_codigo_snapshot',$this->codigos())->where('o.sucursal_id',$sid)->where('e.codigo','<>','INV_ANULADA')->select('o.*','e.codigo as estado_codigo','e.nombre as estado_nombre'), $sid);
     }
     public function listar(Request $r){
         $v=$r->validate(['buscar'=>'nullable|string|max:120','page'=>'nullable|integer|min:1']);
@@ -135,19 +137,25 @@ class AjustesGeneralesControlador extends Controller
         return response()->json($q->orderByDesc('o.id')->paginate(25))->header('Cache-Control','no-store');
     }
     public function ver(Request $r,int $id){
-        $sid=(int)app(ContextoCompras::class)->resolver($r)->id;
-        $o=$this->base($sid)->where('o.id',$id)->first();abort_unless($o,404);
-        $d=DB::table('inventario_operaciones_detalle as d')->join('productos as p','p.id','=','d.producto_id')->join('bodegas as b','b.id','=','d.bodega_id')->where('d.operacion_id',$id)->orderBy('d.numero_linea')->get(['d.*','p.sku','p.nombre as producto','b.nombre as bodega']);
-        $a=DB::table('inventario_operaciones_adjuntos')->where('operacion_id',$id)->orderBy('id')->get(['id','nombre','mime','sha256','creado_en']);
-        return response()->json(['operacion'=>$o,'detalles'=>$d,'respaldos'=>$a])->header('Cache-Control','no-store');
+        return DB::transaction(function()use($r,$id){
+        $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;
+        $o=$this->base($sid)->where('o.id',$id)->lockForUpdate()->first();abort_unless($o,404);
+        AlcanceAjusteInventario::acreditar($id,$sid);
+        $d=DB::table('inventario_operaciones_detalle as d')->join('productos as p','p.id','=','d.producto_id')->join('bodegas as b','b.id','=','d.bodega_id')->where('d.operacion_id',$id)->orderBy('d.numero_linea')->lockForUpdate()->get(['d.*','p.sku','p.nombre as producto','b.nombre as bodega']);
+        $a=DB::table('inventario_operaciones_adjuntos')->where('operacion_id',$id)->orderBy('id')->lockForUpdate()->get(['id','nombre','mime','sha256','creado_en']);
+        return response()->json(['operacion'=>$o,'detalles'=>$d,'respaldos'=>$a])->header('Cache-Control','private, no-store');
+        },3);
     }
     public function respaldo(Request $r,int $id,int $adjunto): Response {
-        $sid=(int)app(ContextoCompras::class)->resolver($r)->id;
-        abort_unless($this->base($sid)->where('o.id',$id)->exists(),404);
-        $a=DB::table('inventario_operaciones_adjuntos')->where('id',$adjunto)->where('operacion_id',$id)->first();
+        return DB::transaction(function()use($r,$id,$adjunto){
+        $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;
+        abort_unless($this->base($sid)->where('o.id',$id)->lockForUpdate()->first(),404);
+        AlcanceAjusteInventario::acreditar($id,$sid);
+        $a=DB::table('inventario_operaciones_adjuntos')->where('id',$adjunto)->where('operacion_id',$id)->lockForUpdate()->first();
         abort_unless($a,404);abort_unless(hash_equals($a->sha256,hash('sha256',$a->contenido)),409,'Respaldo inconsistente.');
         $ext=match($a->mime){'application/pdf'=>'pdf','image/png'=>'png','image/jpeg'=>'jpg',default=>'bin'};
         return response($a->contenido,200,['Content-Type'=>'application/octet-stream','Content-Disposition'=>'attachment; filename="respaldo-'.$adjunto.'.'.$ext.'"','X-Content-Type-Options'=>'nosniff','Cache-Control'=>'private, no-store']);
+        },3);
     }
 
     private function operacionBloqueada(int $id,int $sid): object {

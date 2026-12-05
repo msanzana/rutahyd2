@@ -40,7 +40,29 @@ with tempfile.TemporaryDirectory(prefix='rutahd-g23e-') as tmp:
     def local(f):
         assert f.sock.getpeername()==('127.0.0.1',port) and isinstance(f.sock,ssl.SSLSocket) and f._prot_p
     def read(f,row):
-        local(f);return lib.ReadOnlyFTP(f).read(row['remote'],allow_absent=True)
+        # The disposable server has a fixed regular-file fixture. Use SIZE
+        # on the encrypted control channel to avoid opening a TLS data socket
+        # for RETR of an absent file (which produced an unexpected SSL EOF).
+        local(f)
+        p=row['remote']
+        f.voidcmd('TYPE I')
+        try:
+            size=f.size(p)
+        except ftplib.error_perm as exc:
+            # pyftpdlib SIZE for a missing regular file returns 550.
+            # Confirm absence with a successful parent listing, never with
+            # a failed RETR or a generic permission/network error.
+            if not str(exc).startswith('550 '):raise
+            parent,name=p.rsplit('/',1)
+            names=lib.ReadOnlyFTP(f).names(parent)
+            if name in names or any(n.casefold()==name.casefold() for n in names):raise
+            return None
+        assert isinstance(size,int) and size>=0
+        out=io.BytesIO()
+        f.retrbinary('RETR '+p,out.write)
+        data=out.getvalue()
+        assert len(data)==size,'SIZE/RETR mismatch'
+        return data
     def rawwrite(f,row,data):
         local(f);assert row in rows
         if data is None:
@@ -87,8 +109,10 @@ with tempfile.TemporaryDirectory(prefix='rutahd-g23e-') as tmp:
                 rawwrite(f,row,data)
             if scenario=='stale':changed_path.write_bytes(external)
             state,count,errors=tx.transact(rows,originals,targets,connect,read,write,verify,health,journal)
-            assert (state,count)==(expected,n),(scenario,state,count,errors)
             history=[json.loads(line) for line in journal.read_text().splitlines()]
+            if (state,count)!=(expected,n):
+                print('G23E1_DIAGNOSTICO '+json.dumps(dict(scenario=scenario,last=history[-1]),sort_keys=True),flush=True)
+            assert (state,count)==(expected,n),(scenario,state,count,errors)
             assert len([x for x in history if x['state']=='INTENTO_ANTES_DE_STOR'])==n
             assert history[-1]['state']==state
             with connect() as f:
@@ -104,5 +128,5 @@ with tempfile.TemporaryDirectory(prefix='rutahd-g23e-') as tmp:
     finally:
         server.close_all();thread.join(timeout=5)
 Path('resultado-g23e').mkdir(exist_ok=True)
-Path('resultado-g23e/transaccion.json').write_text(json.dumps(dict(version='V109G23E',plan_sha256=r['plan_sha256'],synthetic=True,remote_writes=0,publication_enabled=False,cases=results),indent=2))
+Path('resultado-g23e/transaccion.json').write_text(json.dumps(dict(version='V109G23E1',plan_sha256=r['plan_sha256'],synthetic=True,remote_writes=0,publication_enabled=False,cases=results),indent=2))
 print('G23E_TRANSACCION_AISLADA_OK casos='+str(len(results)))

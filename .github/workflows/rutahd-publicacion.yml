@@ -1,4 +1,4 @@
-name: Ruta H&D - Checkpoint protegido V109G23G
+name: Ruta H&D - Publicador protegido V109G23H
 on:
   workflow_dispatch:
 permissions:
@@ -8,102 +8,56 @@ concurrency:
   group: rutahd2-ftps-staging
   cancel-in-progress: false
 jobs:
-  conservar:
+  validar:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      head: ${{ steps.checkpoint.outputs.head }}
-      artifact: ${{ steps.upload.outputs.artifact-id }}
-      digest: ${{ steps.upload.outputs.artifact-digest }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c6df67a5e2b4487265b6bc354fb20069692daff4
+          ref: d33720d4819fcc608a1542cfaad8447e77acaa3f
           persist-credentials: false
-      - name: Verificar evidencia F
+      - name: Recuperar evidencia G23G acreditada
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = msanzana/rutahyd2
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47478295326" > run.json
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15914482751" > artifact.json
+          mkdir -p resultado-g23h
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47483135342" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15917500711" > artifact.json
           python3 - <<'PY'
           import json
           r=json.load(open('run.json'));a=json.load(open('artifact.json'))
-          assert r['id']==47478295326 and r['head_sha']=='130a5b2cb65add0a4b3b0a103daf781fd053c447'
+          assert r['id']==47483135342 and r['head_sha']=='726ecd99d6bf7de9f8dc47594af122bc7ae69572'
           assert r['head_branch']=='main' and r['event']=='workflow_dispatch' and r['status']=='completed' and r['conclusion']=='success'
-          assert a['id']==15914482751 and a['workflow_run']['id']==47478295326 and not a['expired']
-          assert a['digest']=='sha256:cb0ddd4895dab5446f5e88aa299c699a17d4e6caa3a53da2ac289bf2e68117be'
+          assert a['id']==15917500711 and a['workflow_run']['id']==47483135342 and not a['expired']
+          assert a['digest']=='sha256:d984a1f6516d830dde59bcce205db2e578477232d114a3cc9b5a9290290c89b9'
           PY
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 5 --max-time 120 --max-filesize 10485760 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15914482751/zip" -o "$RUNNER_TEMP/f.zip"
-          printf '%s  %s\n' 'cb0ddd4895dab5446f5e88aa299c699a17d4e6caa3a53da2ac289bf2e68117be' "$RUNNER_TEMP/f.zip" | sha256sum --check --strict
-          python3 - <<'PY'
-          import json,zipfile,os
-          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/f.zip') as z:
-              assert z.testzip() is None
-              r=json.loads(z.read('resultado.json'))
-              assert r['version']=='V109G23F' and r['remote_writes']==0 and r['publication_enabled'] is False
-              assert r['plan_sha256']=='beac8e422bd38eb545a9531955322a0990da6bb2b4bd577eee464c3503d4d723'
-              assert r['blockers']==[] and len(r['entries'])==52 and all(x['match'] for x in r['entries'])
-          print('G23G_ORIGEN_F_OK')
-          PY
-      - name: Generar checkpoint sintetico
-        id: checkpoint
-        run: |
-          set -euo pipefail
-          python3 -m py_compile deployment/scripts/pub-v109g23g-checkpoint.py
-          python3 deployment/scripts/pub-v109g23g-checkpoint.py create
-      - uses: actions/upload-artifact@v4
-        id: upload
-        with:
-          name: rutahd-v109g23g-checkpoint-${{ github.run_id }}
-          path: checkpoint-g23g/checkpoint.json
-          retention-days: 30
-          if-no-files-found: error
-  recuperar:
-    needs: conservar
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: c6df67a5e2b4487265b6bc354fb20069692daff4
-          persist-credentials: false
-      - name: Recuperar checkpoint en otro runner
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT: ${{ needs.conservar.outputs.artifact }}
-          DIGEST: ${{ needs.conservar.outputs.digest }}
-          EXPECTED_HEAD: ${{ needs.conservar.outputs.head }}
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT" > checkpoint-meta.json
-          python3 - <<'PY'
-          import json,os
-          a=json.load(open('checkpoint-meta.json'))
-          assert a['id']==int(os.environ['ARTIFACT']) and not a['expired']
-          assert a['workflow_run']['id']==int(os.environ['GITHUB_RUN_ID'])
-          assert a['digest']=='sha256:'+os.environ['DIGEST']
-          PY
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 5 --max-time 120 --max-filesize 1048576 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" -o "$RUNNER_TEMP/checkpoint.zip"
-          printf '%s  %s\n' "$DIGEST" "$RUNNER_TEMP/checkpoint.zip" | sha256sum --check --strict
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 5 --max-time 120 --max-filesize 1048576 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15917500711/zip" -o "$RUNNER_TEMP/g23g.zip"
+          printf '%s  %s\n' 'd984a1f6516d830dde59bcce205db2e578477232d114a3cc9b5a9290290c89b9' "$RUNNER_TEMP/g23g.zip" | sha256sum --check --strict
           python3 - <<'PY'
           import os,zipfile
-          from pathlib import Path
-          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/checkpoint.zip') as z:
-              assert z.testzip() is None and z.namelist()==['checkpoint.json']
-              p=Path('checkpoint-recuperado');p.mkdir()
-              (p/'checkpoint.json').write_bytes(z.read('checkpoint.json'))
+          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/g23g.zip') as z:
+              assert z.testzip() is None and z.namelist()==['verificacion.log']
+              assert 'G23G_CHECKPOINT_RECUPERADO_OK casos=7 PUBLICACION_BLOQUEADA' in z.read('verificacion.log').decode().splitlines()
+          print('G23H_ORIGEN_G_OK')
           PY
-          mkdir -p resultado-g23g
-          python3 deployment/scripts/pub-v109g23g-checkpoint.py verify | tee resultado-g23g/verificacion.log
-          grep -Fx 'G23G_CHECKPOINT_RECUPERADO_OK casos=7 PUBLICACION_BLOQUEADA' resultado-g23g/verificacion.log
-      - uses: actions/upload-artifact@v4
+      - name: Integrar escritura protegida y restauracion aislada
+        run: |
+          set -euo pipefail
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/g23h-venv"
+          "$RUNNER_TEMP/g23h-venv/bin/python" -m pip install --disable-pip-version-check 'pyftpdlib==2.0.1' 'pyopenssl==25.1.0' 'cryptography==45.0.7'
+          "$RUNNER_TEMP/g23h-venv/bin/python" -m py_compile deployment/scripts/pub-v109g23h-writer.py
+          "$RUNNER_TEMP/g23h-venv/bin/python" deployment/scripts/pub-v109g23h-writer.py 2>&1 | tee resultado-g23h/ensayo.log
+          grep -Fx 'G23H_TRANSFERENCIA_Y_ROLLBACK_OK' resultado-g23h/ensayo.log
+          grep -Fx 'G23H_GUARDAS_OK casos=8' resultado-g23h/ensayo.log
+          grep -Fx 'G23H_INTEGRACION_AISLADA_OK PUBLICACION_BLOQUEADA' resultado-g23h/ensayo.log
+      - name: Guardar evidencias
         if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g23g-validacion-${{ github.run_id }}
-          path: resultado-g23g/
+          name: rutahd-v109g23h-validacion-${{ github.run_id }}
+          path: resultado-g23h/
           retention-days: 30
           if-no-files-found: warn

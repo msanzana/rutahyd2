@@ -37,12 +37,26 @@ async function login(){
   await page.goto(DASH,{waitUntil:'domcontentloaded',timeout:45000});
   console.log('En Edge, inicia sesion en InfinityFree, abre MySQL Databases y phpMyAdmin de '+DB+'. No escribas claves en esta terminal.');
   await rl.question('Cuando veas la base correcta en phpMyAdmin, pulsa ENTER aqui: ');
-  need(ctx.pages().some(p=>dbURL(p.url())),'No se encontro la base esperada en una pagina HTTPS de phpMyAdmin');
-  console.log('PERFIL_INICIALIZADO: pagina seleccionada, aun sin prueba SQL. Se conserva perfil local; no se exportan cookies.');
+  const candidates=ctx.pages().filter(p=>dbURL(p.url()));
+  need(candidates.length===1,'Debe quedar una sola pestana phpMyAdmin con la base esperada');
+  const target=candidates[0];
+  const row=await readQuery(target,'SELECT DATABASE() AS rutahd_base',['rutahd_base']);
+  need(row.rutahd_base===DB,'Respuesta de base incorrecta');
+  const evidence={status:'CONEXION_SQL_SOLO_LECTURA_OK',database:DB,observed_at:new Date().toISOString(),mode:'login_same_context',production_writes:0,apply_enabled:false};
+  fs.writeFileSync(path.join(ROOT,'probe-'+Date.now()+'.json'),JSON.stringify(evidence,null,2),{flag:'wx'});
+  console.log(JSON.stringify(evidence));
  }finally{rl.close();await ctx.close();}
 }
 async function openSql(page){
- await page.goto(sqlUrl,{waitUntil:'domcontentloaded',timeout:45000});
+ // La URL directa puede provocar redirecciones al perderse la sesion PHP.
+ // En la sesion activa usar exclusivamente el enlace SQL emitido por phpMyAdmin.
+ if(dbURL(page.url())){
+  const links=await page.locator('a[href]').evaluateAll(es=>es.map(a=>a.href));
+  const targets=[...new Set(links.filter(h=>{try{const u=new URL(h);return dbURL(h)&&u.pathname==='/db_sql.php'&&!u.hash;}catch{return false;}}))];
+  need(targets.length<=1,'Enlaces SQL ambiguos en la base activa');
+  if(targets.length===1)await page.goto(targets[0],{waitUntil:'domcontentloaded',timeout:45000});
+  else need(await page.locator('form#sqlqueryform').count()===1,'Abra la pestana SQL de la base seleccionada antes de continuar');
+ }else await page.goto(sqlUrl,{waitUntil:'domcontentloaded',timeout:45000});
  need(hostOK(page.url()),'Sesion no autorizada o redireccion fuera de phpMyAdmin');
  const form=page.locator('form#sqlqueryform');
  await form.waitFor({state:'visible',timeout:10000}).catch(()=>{throw new Error('No se encontro el formulario SQL. Inicia sesion o actualiza el adaptador.');});

@@ -115,9 +115,14 @@ def execute():
         f.storbinary('STOR '+remote,io.BytesIO(data))
         need(read(f,remote)==data,'STOR no acreditado')
         print('SONDA_SUBIDA_BYTES_OK',flush=True)
-        x=subprocess.run(['node',str(ROOT/'dbadmin-php-client.cjs')],input=canonical({'name':name,'token':token}),capture_output=True,timeout=110)
-        need(x.returncode==0,'Prueba HTTPS no acreditada')
-        result=json.loads(x.stdout)
+        x=subprocess.run(['node',str(ROOT/'dbadmin-php-client.cjs')],input=canonical({'name':name,'token':token}),capture_output=True,timeout=130)
+        # Cliente emite solo diagnosticos estructurados sin tokens ni cuerpos HTTP crudos.
+        try: result=json.loads(x.stdout)
+        except (ValueError,UnicodeError): result={'auth_negativa_ok':False,'failed_stage':'client_output','reason':'JSON_NOT_AVAILABLE'}
+        need(isinstance(result,dict),'Diagnostico invalido')
+        if x.returncode!=0 or result.get('auth_negativa_ok') is not True:
+            print(json.dumps(result,ensure_ascii=True),flush=True)
+            raise RuntimeError('Prueba HTTPS no acreditada: ver diagnostico por etapa')
         need(result.get('auth_negativa_ok') is True,'Prueba autenticacion negativa fallida')
         body=result.get('result',{})
         need(body.get('run')==run and body.get('escrituras_sql')==0 and body.get('ddl_habilitado') is False,'Respuesta sonda divergente')

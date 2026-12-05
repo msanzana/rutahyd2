@@ -1,0 +1,63 @@
+name: Ruta H&D - Publicador protegido V109G23H
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rutahd2-ftps-staging
+  cancel-in-progress: false
+jobs:
+  validar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d33720d4819fcc608a1542cfaad8447e77acaa3f
+          persist-credentials: false
+      - name: Recuperar evidencia G23G acreditada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = msanzana/rutahyd2
+          mkdir -p resultado-g23h
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47483135342" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15917500711" > artifact.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('run.json'));a=json.load(open('artifact.json'))
+          assert r['id']==47483135342 and r['head_sha']=='726ecd99d6bf7de9f8dc47594af122bc7ae69572'
+          assert r['head_branch']=='main' and r['event']=='workflow_dispatch' and r['status']=='completed' and r['conclusion']=='success'
+          assert a['id']==15917500711 and a['workflow_run']['id']==47483135342 and not a['expired']
+          assert a['digest']=='sha256:d984a1f6516d830dde59bcce205db2e578477232d114a3cc9b5a9290290c89b9'
+          PY
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 5 --max-time 120 --max-filesize 1048576 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15917500711/zip" -o "$RUNNER_TEMP/g23g.zip"
+          printf '%s  %s\n' 'd984a1f6516d830dde59bcce205db2e578477232d114a3cc9b5a9290290c89b9' "$RUNNER_TEMP/g23g.zip" | sha256sum --check --strict
+          python3 - <<'PY'
+          import os,zipfile
+          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/g23g.zip') as z:
+              assert z.testzip() is None and z.namelist()==['verificacion.log']
+              assert 'G23G_CHECKPOINT_RECUPERADO_OK casos=7 PUBLICACION_BLOQUEADA' in z.read('verificacion.log').decode().splitlines()
+          print('G23H_ORIGEN_G_OK')
+          PY
+      - name: Integrar escritura protegida y restauracion aislada
+        run: |
+          set -euo pipefail
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/g23h-venv"
+          "$RUNNER_TEMP/g23h-venv/bin/python" -m pip install --disable-pip-version-check 'pyftpdlib==2.0.1' 'pyopenssl==25.1.0' 'cryptography==45.0.7'
+          "$RUNNER_TEMP/g23h-venv/bin/python" -m py_compile deployment/scripts/pub-v109g23h-writer.py
+          "$RUNNER_TEMP/g23h-venv/bin/python" deployment/scripts/pub-v109g23h-writer.py 2>&1 | tee resultado-g23h/ensayo.log
+          grep -Fx 'G23H_TRANSFERENCIA_Y_ROLLBACK_OK' resultado-g23h/ensayo.log
+          grep -Fx 'G23H_GUARDAS_OK casos=8' resultado-g23h/ensayo.log
+          grep -Fx 'G23H_INTEGRACION_AISLADA_OK PUBLICACION_BLOQUEADA' resultado-g23h/ensayo.log
+      - name: Guardar evidencias
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rutahd-v109g23h-validacion-${{ github.run_id }}
+          path: resultado-g23h/
+          retention-days: 30
+          if-no-files-found: warn

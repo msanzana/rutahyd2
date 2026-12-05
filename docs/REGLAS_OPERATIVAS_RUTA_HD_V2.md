@@ -136,3 +136,7 @@ Origen: instrucción expresa del titular del proyecto.
 
 ## Acuse previo a escritura — G23H
 - Antes de cada STOR o DELETE exigir registro de intención ligado a plan, respaldo y ejecución, acuse durable verificable y recotejo de bytes/guardas. Si el almacén no responde o difiere, detener sin escribir. Distinguir ensayo local con proceso separado de almacén externo durable real; no autorizar publicación basándose en el primero.
+
+
+## Validación consolidada — G23I
+- La integración de 49 destinos con bytes sintéticos no acredita publicación productiva ni custodia durable. Separar inspección de versión vigente de aceptación del candidato. Priorizar evidencia real de esquema, custodia y autorización; no generar paquetes repetidos para sustituirla.

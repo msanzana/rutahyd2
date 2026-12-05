@@ -132,3 +132,7 @@ Origen: instrucción expresa del titular del proyecto.
 
 ## Checkpoint remoto — G23G
 - Distinguir persistencia fuera del runner de custodia independiente de GitHub. Un artefacto sintético con retención limitada no acredita registro productivo durable antes de cada escritura. No habilitar publicación hasta acreditar ese contrato y custodia externa; no compartir claves privadas ni frases.
+
+
+## Acuse previo a escritura — G23H
+- Antes de cada STOR o DELETE exigir registro de intención ligado a plan, respaldo y ejecución, acuse durable verificable y recotejo de bytes/guardas. Si el almacén no responde o difiere, detener sin escribir. Distinguir ensayo local con proceso separado de almacén externo durable real; no autorizar publicación basándose en el primero.

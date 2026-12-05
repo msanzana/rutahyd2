@@ -1,0 +1,93 @@
+
+name: Ruta H&D - Transaccion protegida V109G23E2
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rutahd2-ftps-staging
+  cancel-in-progress: false
+jobs:
+  validar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Verificar evidencia de origen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = msanzana/rutahyd2
+          gh api repos/msanzana/rutahyd2/actions/runs/47470515836 > preflight.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('preflight.json'))
+          assert r['id']==47470515836 and r['head_sha']=='dc1fda0dc25da221fe7bfe564f31dd0c5780ca7e'
+          assert r['head_branch']=='main' and r['status']=='completed' and r['conclusion']=='success' and r['event']=='workflow_dispatch'
+          print('G23E_EVIDENCIA_OK')
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: fcc209cc6a38651700ee0756d4d8707b2de7e9d8
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Preparar entorno aislado
+        run: |
+          set -euo pipefail
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/g23e-venv"
+          "$RUNNER_TEMP/g23e-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==45.0.7' 'pyftpdlib==2.0.1' 'pyopenssl==25.1.0'
+          "$RUNNER_TEMP/g23e-venv/bin/python" -m py_compile deployment/scripts/pub-v109g23e-transaction.py deployment/scripts/pub-v109g23e-test.py deployment/scripts/pub-v109g6d-preflight.py
+          node --check deployment/scripts/pub-v109g23e-http.cjs
+          npm install --prefix "$RUNNER_TEMP/pub07-browser" --no-audit --no-fund playwright-core@1.56.1
+      - name: Recuperar evidencia G23D acreditada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/msanzana/rutahyd2/actions/artifacts/15911223013 > artefacto-g23d.json
+          python3 - <<'PY'
+          import json
+          a=json.load(open('artefacto-g23d.json'))
+          assert a['id']==15911223013 and a['expired'] is False
+          assert a['workflow_run']['id']==47470515836
+          assert a['digest']=='sha256:c1fc4b5a6d06d8aa5021b1955d8680986b843ed2de9df28009b68a13539c6de7'
+          PY
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 12 --retry-all-errors --retry-delay 5 --max-time 120 --max-filesize 157286400 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15911223013/zip" -o "$RUNNER_TEMP/g23d.zip"
+          printf '%s  %s\n' 'c1fc4b5a6d06d8aa5021b1955d8680986b843ed2de9df28009b68a13539c6de7' "$RUNNER_TEMP/g23d.zip" | sha256sum --check --strict
+          python3 - <<'PY'
+          import os,json,zipfile,hashlib
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'g23d.zip') as z:
+              assert z.testzip() is None
+              assert sorted(z.namelist())==['respaldo.cifrado.json','resultado.json']
+              raw=z.read('resultado.json')
+              r=json.loads(raw)
+              assert r['encrypted_sha256']==hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()
+              assert r['version']=='V109G23D' and r['preflight_run']=='47470515836'
+              p=Path('evidencia-g23d');p.mkdir()
+              (p/'resultado.json').write_bytes(raw)
+          print('G23E_EVIDENCIA_ARTEFACTO_OK')
+          PY
+      - name: Ensayar transaccion FTPS aislada
+        run: |
+          set -euo pipefail
+          mkdir -p resultado-g23e
+          "$RUNNER_TEMP/g23e-venv/bin/python" deployment/scripts/pub-v109g23e-test.py 2>&1 | tee resultado-g23e/ensayo.log
+          grep -Fx 'G23E_TRANSACCION_AISLADA_OK casos=8' resultado-g23e/ensayo.log
+      - name: Comprobar HTTPS y rechazo JWT en produccion sin escribir
+        run: |
+          set -euo pipefail
+          node deployment/scripts/pub-v109g23e-http.cjs antes evidencia-g23d/resultado.json | tee resultado-g23e/https.log
+          grep -Fx G23E_HTTPS_BASE_ACTUAL_OK resultado-g23e/https.log
+      - name: Guardar evidencia de validacion
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rutahd-v109g23e2-validacion-${{ github.run_id }}
+          path: resultado-g23e/
+          retention-days: 30
+          if-no-files-found: warn

@@ -1,0 +1,480 @@
+{
+  "version": "V109-cierre-transporte-externo",
+  "status": "CANDIDATO_GIT_NO_PUBLICAR",
+  "previous_plan_sha256": "beac8e422bd38eb545a9531955322a0990da6bb2b4bd577eee464c3503d4d723",
+  "references": [
+    {
+      "area": "backend",
+      "repository": "msanzana/rutahyd2",
+      "base": "1a0b28a972c09bf5f18d27e3cf045ea2d30abf4a",
+      "candidate": "09c02ded9ad8240c4ddfe4e6d976bd9b5b6f5b54"
+    },
+    {
+      "area": "frontend",
+      "repository": "msanzana/rutahyd2front",
+      "base": "23a20c2104be39c99ddf29857fb11d081bc9d601",
+      "candidate": "e45d4c46ff268164d6fffb44b647bb9a5136479e"
+    }
+  ],
+  "counts": {
+    "total": 55,
+    "backend": 47,
+    "frontend": 8,
+    "create": 20,
+    "replace": 35
+  },
+  "ddl": "database/espanol/55_traspasos_externos_ddl.sql",
+  "ddl_applied": false,
+  "local_syntax_verified": true,
+  "document_contract_cases": 23,
+  "authenticated_integration_verified": false,
+  "production_plan_verified": false,
+  "production_writes_authorized": false,
+  "notes": [
+    "Git comparison only; no actual FTPS hashes or dependencies revalidated.",
+    "routes/api.php was a protected path in G23D; new explicit route requires reauthorization and reconciliation, never silently remove the protection.",
+    "All feature guards remain closed. DDL55 and functional integration remain pending."
+  ],
+  "files": [
+    {
+      "path": "backend/app/Http/Controllers/AjustesGeneralesControlador.php",
+      "base_blob": "36a83219b6aff576a820c8958acb7679d1f759fe",
+      "candidate_blob": "3f3912ea2b05c01aec2b8d10dbbc6c05bf0a465b",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/ComprasConsultasControlador.php",
+      "base_blob": "68d940b63ead81ab2a1a1817dab15c85b6cd89cc",
+      "candidate_blob": "d8a1bd0ecbcea233bae5477511b2b2e92998f5e2",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/ConsolidacionesControlador.php",
+      "base_blob": "12c2dc4c33464b35a746be355ecb246b13989479",
+      "candidate_blob": "11df60466d0f05bd82689d7347ff9dfc1d84cf73",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/ConteosInventarioControlador.php",
+      "base_blob": "f471b3adffad022fe7d6edaa6db5f89478fbd57d",
+      "candidate_blob": "a2ca9973655f0d36236fd0240cdf8afc08309dbe",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/DevolucionesInventarioControlador.php",
+      "base_blob": "2918934f481ce5ac109e801c1a1a8603a2dd3a44",
+      "candidate_blob": "987c3409128bcc42615eeee42d0584ab160b5f6c",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/InventarioOperacionesControlador.php",
+      "base_blob": "c44ddd436fd9bffeb16a08bcc2273df6441c4a57",
+      "candidate_blob": "52e04966abef572ca7804a6452f8224a2d68499c",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/OrdenesCompraControlador.php",
+      "base_blob": "663d9bcbc08e63732197ffce3cb8186c3783f1e9",
+      "candidate_blob": "2032e3382621dd0d37cd5ecaa9a717ae8233475f",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/ProductoComercialControlador.php",
+      "base_blob": "baf5df500b92ec5a2a37e6f8156bba342a9611ba",
+      "candidate_blob": "db3eef76ae0f2ca9fc1bb57b6d2ac0675a3d734a",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/ProductosProveedoresControlador.php",
+      "base_blob": "a8428c09833e6de511ed2c8867fdc18ac7d74428",
+      "candidate_blob": "e5c32bd7c8c622f78bfa6a9826e22b1100dfcbcf",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/RecepcionesBorradorControlador.php",
+      "base_blob": "05e17189b2bd925d7db5d2f3bc9ced99f0bdb903",
+      "candidate_blob": "085487e90a8e99ee871d4c5abcae6c242b15e41d",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/RecursoControlador.php",
+      "base_blob": "0b4ab21e14d620fe08792378328ea0c2a8686f8c",
+      "candidate_blob": "8ab025ecb7633e9b1d4b87f027fb3749d943d733",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": true
+    },
+    {
+      "path": "backend/app/Http/Controllers/ReservasConsultasControlador.php",
+      "base_blob": "bc770dde01dc4e132210f46fcaf39af0c461377c",
+      "candidate_blob": "88bfd9879732b907786f33fac78e36e14e76c419",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/RevisionTributariaPerdidasControlador.php",
+      "base_blob": "4f3c13acec71a5733e67e51bf3df4e84a5ca4e74",
+      "candidate_blob": "18946a46595913c14f57e5accf2cf3e584204906",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/TraspasosConsultasControlador.php",
+      "base_blob": "1233b78df828db834d6098eab3222d0e19c647fe",
+      "candidate_blob": "7d01079d03ef0ec9a604a64e4af8f7c318ec39fc",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Controllers/TraspasosInventarioControlador.php",
+      "base_blob": "6a63c9d44b085855d8963498a068a7f7160fc887",
+      "candidate_blob": "6e0c4f0e97d1922e9611bd6813635b745afee86c",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Http/Middleware/AutorizarTraspasoInterno.php",
+      "base_blob": "7bd2e252a9ab87cf6f5a7a357c56d068b39795be",
+      "candidate_blob": "b4ec3470b5265af79ce0077334dbc5065fa2c9b9",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/AlcanceAjusteInventario.php",
+      "base_blob": null,
+      "candidate_blob": "0c7c4907d4bf72a10a456a464baf7036077f7727",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/AlcanceTransporteExterno.php",
+      "base_blob": null,
+      "candidate_blob": "b4dd8c90f37f85a4ad7847663556fa1e1f37bd68",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/AlcanceTraspasoIntersucursal.php",
+      "base_blob": null,
+      "candidate_blob": "763f7c5bbc36f9c3166cb9a0388d4b8dae30c5bf",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/ComprobanteTraspasoPdf.php",
+      "base_blob": "39dc2450a4b4ab41c647ca6be797a20f31bd653b",
+      "candidate_blob": "25a4044920e657927e8e6af0812c7367f6a5b1bb",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/ContextoCompras.php",
+      "base_blob": "f91a4051ae911692175539f45c94b1d5d1530d95",
+      "candidate_blob": "2450e89abdabe7625de80cad74612cb9103bcd2c",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/DistribucionRecepcionCompra.php",
+      "base_blob": null,
+      "candidate_blob": "6f325ca3ba527f6b48a3d9537cd16ed6cfbaa66b",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/DocumentoTraspasoExterno.php",
+      "base_blob": null,
+      "candidate_blob": "c3647ba382a272972527665b0946c6b2922aaa25",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/DocumentosEspecialesCompra.php",
+      "base_blob": null,
+      "candidate_blob": "36c5968148a126f71e1f4daf127b3629089d35cb",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/EvidenciaTraspasoExterno.php",
+      "base_blob": null,
+      "candidate_blob": "90b288e167e912c661f1e120396225f46a60be32",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/HabilitacionTraspasos.php",
+      "base_blob": "797567079695cc2ffc32802991238ec7d1730068",
+      "candidate_blob": "866b1b3247947c9c0d3059a0cadd5b516ed3499f",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/ImpuestosProducto.php",
+      "base_blob": null,
+      "candidate_blob": "def45229fef905df45f93c1bf0cb8af0cec45d2c",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/LectorBaseValorizadaInventario.php",
+      "base_blob": "b2a7fb0c0059f3f2d76b76c0c8cb1531dae857f2",
+      "candidate_blob": "57494fc58c326023c1c9da78a1f5b0666bfe518e",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/PdfOrdenCompra.php",
+      "base_blob": "1eabc586df6e0a8690d2e1ec32fd3abc84c37c46",
+      "candidate_blob": "75236e686dd523dfe91e2e276303f78c5b006366",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/PdfRecepcionCompra.php",
+      "base_blob": "dd2287a415be3fe6adb5357975cc14f0588a84c3",
+      "candidate_blob": "5ae7dd909b4257193c70aa26e89eef9078c9c071",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/PresentacionPrincipalLegada.php",
+      "base_blob": null,
+      "candidate_blob": "e74d91d66f5cad1c98aee78d6e9d48530ee201e7",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/PresentacionesComercialesProducto.php",
+      "base_blob": null,
+      "candidate_blob": "18e6e23de0c09fcc05c283c874094569737a1848",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/ReferenciaDevolucionCompra.php",
+      "base_blob": "cb40ce6f5ddae402a139e83630a40db46449aa95",
+      "candidate_blob": "41a951cc946ae7c5a79190551f5a6aa1788a7801",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/RegularizacionRecepcion.php",
+      "base_blob": "e3057d32dfcf6a11ce8540715f97f7ff599f78cf",
+      "candidate_blob": "bbd336d9eafec4d369137fbb47f3f4c834673e19",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/ResolverEvaluacionPerdida.php",
+      "base_blob": "db3762a6ffb4804601dffa995e1b7962aa653598",
+      "candidate_blob": "d7872662a700e971fe020fac6d1848cd156255fb",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/ServicioNotaVenta.php",
+      "base_blob": "b00af4f00b7211de64399446974a0af7d527dcd9",
+      "candidate_blob": "a5d28fea3cba6467ce6e5b5170f1bb1e30c5cc3e",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/ServicioTrasladoInventario.php",
+      "base_blob": "c0ae9929e8668743f3b6cba82030cfda1cc84385",
+      "candidate_blob": "80ebe405cbb69a37faa2ef16a9b4b01ebba43f8f",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/app/Services/UnidadComercialCompra.php",
+      "base_blob": null,
+      "candidate_blob": "840df77becc7e38c8f18aacf2f9246aa61327dfa",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/config/compras_especiales.php",
+      "base_blob": null,
+      "candidate_blob": "d449dfd01c7c0639e328c5270a8158dda7e757ee",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/config/compras_multisucursal.php",
+      "base_blob": null,
+      "candidate_blob": "f28c502eaf22764626761da0bf77e97839e9f292",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/config/compras_unidades.php",
+      "base_blob": null,
+      "candidate_blob": "58d3d1813d53b917af26c429ae5e718317c0bdef",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/config/productos_impuestos.php",
+      "base_blob": null,
+      "candidate_blob": "a045245bb50955e89c58e2d1e70115b1a311930f",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/config/productos_presentaciones.php",
+      "base_blob": null,
+      "candidate_blob": "44a7b836a23d723d358cb7e334e425da82d7e203",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/config/recepciones_rechazo.php",
+      "base_blob": null,
+      "candidate_blob": "b30bde15f1cfba42b5f52f2f62caf3ec680c3354",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/config/traspasos_externos.php",
+      "base_blob": null,
+      "candidate_blob": "dbc8b8d903db1fe5a6c0008f3364cee025ac61ad",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/config/traspasos_intersucursal.php",
+      "base_blob": null,
+      "candidate_blob": "99b2baf5a4df5984c8ae935f0423d62704b4e03d",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "backend/routes/api.php",
+      "base_blob": "f3f04c2d2c537b447368debfc9cb8f9c153ed8e2",
+      "candidate_blob": "7e3c3b344d568e7d07684f5d9d8c92fe76482e4f",
+      "action": "reemplazar",
+      "protected_previous": true,
+      "reconciliation_required": true
+    },
+    {
+      "path": "frontend/assets/js/catalogos-api.js",
+      "base_blob": "7aa9fbc6eaaa0f27a031d9918f98052b32a07b06",
+      "candidate_blob": "720b8685a43c59a51b7bf039a86698478c9995c0",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "frontend/assets/js/compras-consultas-v66.js",
+      "base_blob": "82cfc0af3027c81fd76d70e6f50ad72a827a4757",
+      "candidate_blob": "e171adf2a1933fc18ad9ae89056765b9d57b67ca",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "frontend/assets/js/inventario-v104.js",
+      "base_blob": "83b1c8f5b6a83a6ca41d005af4fab59e4e979d3f",
+      "candidate_blob": "13b3b4cfb277ee5a9a0edbd59f8e578c33a8d86c",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "frontend/assets/js/ordenes-compra-v55.js",
+      "base_blob": "a4cf35270b46e14de79cdd3ce5bedb061b366bc7",
+      "candidate_blob": "86a40251e3dbbe97f4bcd7595cee1176d8c5e0d6",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "frontend/assets/js/productos-remotos.js",
+      "base_blob": "1f68236b181065a0cf5f28c22e93d3ec09e62d9e",
+      "candidate_blob": "5f0cabf749e15e2e3ec189690b428b3b5ca75268",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "frontend/assets/js/proveedores-productos.js",
+      "base_blob": "a3b4df91add47ba3f9a4cb52eeafd5cddfc4c746",
+      "candidate_blob": "7c371c93f5a4550ab210db22506f1e5e2b837787",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "frontend/assets/js/unidades-compra-v109g11.js",
+      "base_blob": null,
+      "candidate_blob": "b415e5820d153ea44b40cacb3a278c03304f0e04",
+      "action": "crear",
+      "protected_previous": false,
+      "reconciliation_required": false
+    },
+    {
+      "path": "frontend/index.html",
+      "base_blob": "1961c309057ebd530be885eddb55b1634872f0b8",
+      "candidate_blob": "a974acd89ee8e171d91b0a0887ea615ca92406d0",
+      "action": "reemplazar",
+      "protected_previous": false,
+      "reconciliation_required": true
+    }
+  ]
+}

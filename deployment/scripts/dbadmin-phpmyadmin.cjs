@@ -50,10 +50,12 @@ async function login(){
 async function openSql(page){
  // La URL directa puede provocar redirecciones al perderse la sesion PHP.
  // En la sesion activa usar exclusivamente el enlace SQL emitido por phpMyAdmin.
- if(dbURL(page.url())){
+ if(hostOK(page.url())&&await page.locator('form#sqlqueryform').count()===1){
+  // Reutilizar el formulario visible y verificar su base abajo.
+ }else if(hostOK(page.url())){
   const links=await page.locator('a[href]').evaluateAll(es=>es.map(a=>a.href));
   const targets=[...new Set(links.filter(h=>{try{const u=new URL(h);return dbURL(h)&&u.pathname==='/db_sql.php'&&!u.hash;}catch{return false;}}))];
-  need(targets.length<=1,'Enlaces SQL ambiguos en la base activa');
+  need(targets.length===1,'Enlaces SQL ambiguos o ausentes en la base activa');
   if(targets.length===1)await page.goto(targets[0],{waitUntil:'domcontentloaded',timeout:45000});
   else need(await page.locator('form#sqlqueryform').count()===1,'Abra la pestana SQL de la base seleccionada antes de continuar');
  }else await page.goto(sqlUrl,{waitUntil:'domcontentloaded',timeout:45000});
@@ -85,13 +87,13 @@ async function getRows(page,headers){
  }),{headers},{timeout:25000}).catch(()=>{throw new Error('Resultado SQL esperado ausente; no reintentar automaticamente.');});
  need(hostOK(page.url()),'Respuesta fuera de phpMyAdmin');
  const matches=await tables.evaluateAll((ts,headers)=>ts.filter(t=>t.getBoundingClientRect().width>0).map(t=>{
-  const h=[...t.querySelectorAll('thead tr:last-child > th,thead tr:last-child > td')].map(e=>e.innerText.trim());
-  const rows=[...t.querySelectorAll('tbody > tr')].map(r=>[...r.cells].map(c=>c.innerText.trim()));
+  const h=[...t.querySelectorAll('thead tr:last-child > th')].map(e=>e.innerText.trim());
+  const rows=[...t.querySelectorAll('tbody > tr')].map(r=>[...r.cells].filter(c=>c.matches('td.data')).map(c=>c.innerText.trim()));
   return {h,rows};
  }).filter(x=>headers.every(k=>x.h.includes(k))),headers);
  need(matches.length===1,'Resultado ambiguo');
  const {h,rows}=matches[0];
- need(rows.length===1&&rows[0].length===h.length,'Estructura de resultado no acreditada');
+ need(rows.length===1&&rows[0].length===h.length&&h.length===headers.length&&new Set(h).size===h.length,'Estructura de resultado no acreditada');
  return Object.fromEntries(headers.map(k=>[k,rows[0][h.indexOf(k)]]));
 }
 async function readQuery(page,sql,headers){
@@ -102,6 +104,37 @@ async function readQuery(page,sql,headers){
  need(await submit.count()===1&&await submit.isVisible()&&await submit.isEnabled(),'Boton SQL no acreditado');
  await submit.click();
  return getRows(page,headers);
+}
+async function dashboardPage(ctx){
+ const page=ctx.pages()[0]||await ctx.newPage();
+ await page.goto(DASH+'accounts/if0_43460400/databases',{waitUntil:'domcontentloaded',timeout:45000});
+ need(new URL(page.url()).origin===new URL(DASH).origin,'Panel redirigido fuera de origen autorizado');
+ const row=page.locator('tr').filter({has:page.getByText(DB,{exact:true})});
+ await row.waitFor({state:'visible',timeout:25000});
+ need(await row.count()===1,'Fila de base ambigua');
+ const link=row.getByRole('link',{name:'phpMyAdmin',exact:true});
+ need(await link.count()===1,'Enlace phpMyAdmin ambiguo');
+ const href=await link.getAttribute('href');
+ need(href&&new URL(href,page.url()).origin===new URL(DASH).origin,'Enlace fuera del panel autorizado');
+ const [target]=await Promise.all([page.waitForEvent('popup',{timeout:30000}),link.click()]);
+ await target.waitForLoadState('domcontentloaded',{timeout:45000});
+ await target.waitForURL(u=>u.origin===ORIGIN&&u.searchParams.get('db')===DB,{timeout:25000}).catch(()=>{});
+ need(hostOK(target.url()),'No se alcanzo phpMyAdmin autorizado');
+ const info=await target.evaluate(db=>({path:location.pathname,dbInUrl:new URL(location.href).searchParams.get('db')===db,sqlForms:document.querySelectorAll('form#sqlqueryform').length,sqlLinks:[...document.querySelectorAll('a[href]')].filter(a=>{try{const u=new URL(a.href);return u.origin===location.origin&&u.pathname==='/db_sql.php'&&u.searchParams.get('db')===db;}catch{return false;}}).length}),DB);
+ console.log(JSON.stringify({stage:'PHPMYADMIN_OPEN',...info}));
+ need(dbURL(target.url())||info.sqlLinks>0,'No se identifica la base seleccionada');
+ return target;
+}
+async function dashboardProbe(){
+ const ctx=await context(false);
+ try{
+  const target=await dashboardPage(ctx);
+  const row=await readQuery(target,'SELECT DATABASE() AS rutahd_base',['rutahd_base']);
+  need(row.rutahd_base===DB,'Respuesta de base incorrecta');
+  const evidence={status:'CONEXION_SQL_SOLO_LECTURA_OK',database:DB,observed_at:new Date().toISOString(),mode:'dashboard_session',production_writes:0,apply_enabled:false};
+  fs.writeFileSync(path.join(ROOT,'probe-'+Date.now()+'.json'),JSON.stringify(evidence,null,2),{flag:'wx'});
+  console.log(JSON.stringify(evidence));
+ }finally{await ctx.close();}
 }
 async function probe(){
  const ctx=await context(true);
@@ -147,6 +180,7 @@ async function smoke(){
  const mode=process.argv[2];
  if(mode==='login')await login();
  else if(mode==='probe')await probe();
+ else if(mode==='dashboard-probe')await dashboardProbe();
  else if(mode==='schema')await schema();
  else if(mode==='plan55')console.log(JSON.stringify(plan(),null,2));
  else if(mode==='smoke')await smoke();

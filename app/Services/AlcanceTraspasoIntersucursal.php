@@ -13,7 +13,7 @@ final class AlcanceTraspasoIntersucursal
             &&config('traspasos_intersucursal.habilitado')===true;
     }
     public function permite(int $origin,int $dest,int $from,int $to):bool{
-        if(!$this->habilitado()||min($origin,$dest,$from,$to)<=0||$origin===$dest||$from===$to)return false;
+        if(!$this->habilitado()||min($origin,$dest,$from,$to)<=0||$origin===$dest||$from===$to||(new AlcanceTransporteExterno())->reservado($from,$to))return false;
         foreach(config('traspasos_intersucursal.pares_recinto_verificados',[]) as $p){
             if(is_array($p)&&count($p)===4&&($p['sucursal_origen']??null)===$origin&&($p['sucursal_destino']??null)===$dest&&($p['origen']??null)===$from&&($p['destino']??null)===$to)return true;
         }
@@ -29,11 +29,18 @@ final class AlcanceTraspasoIntersucursal
         abort_unless($rows->count()===1&&(int)$rows[0]->bodega_activa===1&&(int)$rows[0]->sucursal_activa===1,404,'Bodega no autorizada.');
         return (int)$rows[0]->sucursal_id;
     }
-    public function acreditar(int $sid,int $from,int $to,string $modalidad,string $etapa):array{
+    public function acreditar(int $sid,int $from,int $to,string $modalidad,string $etapa,string $alcance='INTERNO'):array{
         $ids=[$from,$to];sort($ids,SORT_NUMERIC);$mapping=[];
         foreach(array_unique($ids) as $bid)$mapping[$bid]=$this->sucursalBodega($bid);
         $origin=$mapping[$from];$dest=$mapping[$to];
         abort_unless($sid===($etapa==='RECEPCION'?$dest:$origin),404,'Traspaso no disponible.');
+        $externo=new AlcanceTransporteExterno();
+        abort_unless(in_array($alcance,['INTERNO','EXTERNO'],true),422,'Alcance inválido.');
+        if($alcance==='EXTERNO'){
+            abort_unless($modalidad==='DESPACHO_RECEPCION'&&$externo->par($origin,$dest,$from,$to)!==null,409,'Par externo no acreditado.');
+            return [$origin,$dest];
+        }
+        abort_if($externo->reservado($from,$to),409,'El par requiere documentación externa.');
         if($origin!==$dest){
             abort_unless($this->permite($origin,$dest,$from,$to),404,'Bodega no autorizada.');
             abort_unless($modalidad==='DESPACHO_RECEPCION',409,'Traspaso intersucursal requiere despacho y recepción separados.');

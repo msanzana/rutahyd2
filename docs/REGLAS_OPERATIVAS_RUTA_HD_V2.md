@@ -124,3 +124,7 @@ Origen: instrucción expresa del titular del proyecto.
 
 ## Evidencia parcial de ensayos — 2026-12-05
 - Conservar logs y casos completados aun ante fallo de CI. Distinguir comprobaciones del fixture local de comprobaciones remotas productivas; nunca generalizar una comprobación de ausencia por filesystem local a FTPS real. Mantener guardas productivas y no declarar validación integral hasta SUCCESS y revisión de evidencia.
+
+
+## Recuperación ante interrupción — G23F (2026-12-05)
+- Un journal local fsync no acredita persistencia tras pérdida del runner. No habilitar escritura ni recuperación automática sin copia externa durable verificable y vinculación al plan/respaldo/ejecución. Una divergencia no reconocida, journal truncado o ambiguo, o guarda cambiada exige revisión manual. No inferir ausencia de un archivo a partir de error TLS o listado fallido.

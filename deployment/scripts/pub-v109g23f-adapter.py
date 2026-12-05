@@ -83,18 +83,24 @@ def audit(rows,guards,password):
     expected={r['remote']:r['before_sha256'] for r in rows}
     expected.update({g['remote']:g['sha256'] for g in guards})
     results=[]
-    # Retry only transient TLS shutdown, fresh session, no downgrade.
-    for path,h in expected.items():
-        for attempt in range(3):
-            try:
-                with connect('ftpupload.net',21,'if0_43460400',password,ssl.create_default_context()) as f:
+    # Reuse the authenticated session. On transient TLS shutdown, discard it
+    # and retry the same path on a fresh protected connection, never downgrade.
+    f=None
+    try:
+        for path,h in expected.items():
+            for attempt in range(3):
+                try:
+                    if f is None:f=connect('ftpupload.net',21,'if0_43460400',password,ssl.create_default_context())
                     actual=sha(Reader(f,expected).read(path))
-                break
-            except ssl.SSLError as exc:
-                if attempt==2 or exc.reason not in ('SHUTDOWN_WHILE_IN_INIT','UNEXPECTED_EOF_WHILE_READING'): raise
-                time.sleep(1)
-        results.append(dict(remote=path,expected=h,actual=actual,match=actual==h))
-        print('G23F_LECTURA '+path+' '+('OK' if actual==h else 'DIVERGE'),flush=True)
+                    break
+                except ssl.SSLError as exc:
+                    if f is not None:f.close();f=None
+                    if attempt==2 or exc.reason not in ('SHUTDOWN_WHILE_IN_INIT','UNEXPECTED_EOF_WHILE_READING'):raise
+                    time.sleep(1)
+            results.append(dict(remote=path,expected=h,actual=actual,match=actual==h))
+            print('G23F_LECTURA '+path+' '+('OK' if actual==h else 'DIVERGE'),flush=True)
+    finally:
+        if f is not None:f.close()
     return results
 
 def recover_plan(rows,guards,journal,observed):

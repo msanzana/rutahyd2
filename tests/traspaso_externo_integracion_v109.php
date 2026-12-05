@@ -4,6 +4,11 @@ declare(strict_types=1);
 require dirname(__DIR__).'/vendor/autoload.php';
 $app=require dirname(__DIR__).'/bootstrap/app.php';
 $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+// Laravel CLI puede renderizar una excepción sin exit != 0. La evidencia exige fallo explícito.
+set_exception_handler(static function (\Throwable $e):void {
+    fwrite(STDERR, 'FIXTURE_ERROR '.get_class($e).': '.$e->getMessage().PHP_EOL);
+    exit(1);
+});
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;

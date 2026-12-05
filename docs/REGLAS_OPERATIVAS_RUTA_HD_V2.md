@@ -140,3 +140,7 @@ Origen: instrucción expresa del titular del proyecto.
 
 ## Validación consolidada — G23I
 - La integración de 49 destinos con bytes sintéticos no acredita publicación productiva ni custodia durable. Separar inspección de versión vigente de aceptación del candidato. Priorizar evidencia real de esquema, custodia y autorización; no generar paquetes repetidos para sustituirla.
+
+
+## Cierre antes de pausa — 2026-12-05
+- Por instrucción del titular, cerrar pendientes actuales antes de inspección general, corregir observaciones y documentar versión estable para pausa de Ruta H&D mientras continúa SII_DTE. No iniciar V110 ni ampliar alcance; conservar guardas, autorización expresa y evidencias reales. No sustituir el cierre por nuevas simulaciones ni anticipar inspección general.

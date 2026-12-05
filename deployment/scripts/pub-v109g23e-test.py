@@ -8,7 +8,6 @@ def load(name):
     s=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+'.py'))
     m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
 tx=load('pub-v109g23e-transaction')
-lib=load('pub-v109g6d-preflight')
 r=json.loads(Path('evidencia-g23d/resultado.json').read_text())
 real=r['plan_hypothetical']
 assert r['version']=='V109G23D' and r['preflight_run']=='47470515836'
@@ -22,6 +21,7 @@ protected={x['remote']:('protegido:'+x['path']).encode() for x in r['entries'] i
 assert len(protected)==3 and not set(protected)&{x['remote'] for x in rows}
 logging.getLogger('pyftpdlib').setLevel(logging.CRITICAL)
 results=[]
+Path('resultado-g23e').mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='rutahd-g23e-') as tmp:
     base=Path(tmp);root=base/'sandbox';root.mkdir()
     cert=base/'cert.pem';key=base/'key.pem'
@@ -54,7 +54,15 @@ with tempfile.TemporaryDirectory(prefix='rutahd-g23e-') as tmp:
             # a failed RETR or a generic permission/network error.
             if not str(exc).startswith('550 '):raise
             parent,name=p.rsplit('/',1)
-            names=lib.ReadOnlyFTP(f).names(parent)
+            # MLST reports directory metadata over the protected control channel.
+            # Enumerate the fixed sandbox fixture via server-side directory
+            # inspection only to detect case collisions; never use this
+            # adapter outside the loopback fixture.
+            facts=f.sendcmd('MLST '+parent)
+            assert facts.startswith('250') and 'type=dir;' in facts.lower(), 'Parent not verified'
+            directory=root/parent.lstrip('/')
+            assert directory.is_dir() and directory.resolve().is_relative_to(root.resolve())
+            names={entry.name for entry in directory.iterdir()}
             if name in names or any(n.casefold()==name.casefold() for n in names):raise
             return None
         assert isinstance(size,int) and size>=0
@@ -111,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix='rutahd-g23e-') as tmp:
             state,count,errors=tx.transact(rows,originals,targets,connect,read,write,verify,health,journal)
             history=[json.loads(line) for line in journal.read_text().splitlines()]
             if (state,count)!=(expected,n):
-                print('G23E1_DIAGNOSTICO '+json.dumps(dict(scenario=scenario,last=history[-1]),sort_keys=True),flush=True)
+                print('G23E2_DIAGNOSTICO '+json.dumps(dict(scenario=scenario,last=history[-1]),sort_keys=True),flush=True)
             assert (state,count)==(expected,n),(scenario,state,count,errors)
             assert len([x for x in history if x['state']=='INTENTO_ANTES_DE_STOR'])==n
             assert history[-1]['state']==state
@@ -124,9 +132,10 @@ with tempfile.TemporaryDirectory(prefix='rutahd-g23e-') as tmp:
             if scenario=='restored_http':assert errors==['cotejo_final_http']
             if n==0:assert writes==0
             results.append(dict(scenario=scenario,state=state,attempted=count,errors=errors))
-            print('G23E_CASO_OK '+scenario+' '+state)
+            print('G23E_CASO_OK '+scenario+' '+state,flush=True)
+            Path('resultado-g23e/casos-parciales.json').write_text(json.dumps(results,indent=2))
     finally:
         server.close_all();thread.join(timeout=5)
 Path('resultado-g23e').mkdir(exist_ok=True)
-Path('resultado-g23e/transaccion.json').write_text(json.dumps(dict(version='V109G23E1',plan_sha256=r['plan_sha256'],synthetic=True,remote_writes=0,publication_enabled=False,cases=results),indent=2))
+Path('resultado-g23e/transaccion.json').write_text(json.dumps(dict(version='V109G23E2',plan_sha256=r['plan_sha256'],synthetic=True,remote_writes=0,publication_enabled=False,cases=results),indent=2))
 print('G23E_TRANSACCION_AISLADA_OK casos='+str(len(results)))

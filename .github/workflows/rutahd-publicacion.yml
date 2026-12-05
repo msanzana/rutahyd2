@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Ensayo FTPS aislado V109G23C
+name: Ruta H&D - Orden protegido V109G23D
 on:
   workflow_dispatch:
 permissions:
@@ -9,58 +9,7 @@ concurrency:
   group: rutahd2-ftps-staging
   cancel-in-progress: false
 jobs:
-  permisos:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    services:
-      mariadb:
-        image: mariadb:11.4
-        env:
-          MARIADB_ROOT_PASSWORD: ci_local
-          MARIADB_DATABASE: rutahyd_v109g23c_ci
-        ports:
-          - 3306:3306
-        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
-    env:
-      APP_ENV: testing
-      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-      CACHE_STORE: array
-      SESSION_DRIVER: array
-      MAIL_MAILER: log
-      DB_CONNECTION: mysql
-      DB_HOST: 127.0.0.1
-      DB_PORT: 3306
-      DB_DATABASE: rutahyd_v109g23c_ci
-      DB_USERNAME: root
-      DB_PASSWORD: ci_local
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: e0a3e5ad037835e7b04614bded2ac0969ef2e022
-          path: fuente-backend
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 4881241cc433f9e4eca925e1c25a8a7670990a71
-          path: fuente-publicador
-          persist-credentials: false
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer:v2
-          extensions: mbstring, fileinfo, pdo_mysql
-      - name: Validar permisos de proveedores
-        run: |
-          set -euo pipefail
-          cp fuente-publicador/deployment/scripts/validar-v109g23c-proveedores.php fuente-backend/tests/
-          cd fuente-backend
-          php -l tests/validar-v109g23c-proveedores.php
-          composer install --no-interaction --prefer-dist --no-progress
-          php tests/validar-v109g23c-proveedores.php | tee /tmp/g23c-acl.log
-          grep -Fx V109G23C_PROVEEDORES_ACL_OK /tmp/g23c-acl.log
   auditar:
-    needs: permisos
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -82,17 +31,17 @@ jobs:
           assert r['event']=='workflow_dispatch'
           print('G23_EVIDENCIA_OK')
           PY
-          gh api repos/msanzana/rutahyd2/actions/runs/47451786784 > preflight.json
+          gh api repos/msanzana/rutahyd2/actions/runs/47466777800 > preflight.json
           python3 - <<'PY'
           import json
           r=json.load(open('preflight.json'))
-          assert r['id']==47451786784 and r['head_sha']=='2e67a4e094c548094b2c265fbeb9cce5ece7a2ff'
+          assert r['id']==47466777800 and r['head_sha']=='7e071133bbe2c878c2cada5e68ed7f8bb6df8d65'
           assert r['status']=='completed' and r['conclusion']=='success' and r['event']=='workflow_dispatch'
-          print('G23C_EVIDENCIA_OK')
+          print('G23D_EVIDENCIA_OK')
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 4881241cc433f9e4eca925e1c25a8a7670990a71
+          ref: f11f69f3a83d262e56d893ec756325e617e74757
           path: fuente-publicador
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -117,24 +66,53 @@ jobs:
       - name: Preparar auditoria
         run: |
           set -euo pipefail
-          test "$(git -C fuente-publicador rev-parse HEAD)" = 4881241cc433f9e4eca925e1c25a8a7670990a71
+          test "$(git -C fuente-publicador rev-parse HEAD)" = f11f69f3a83d262e56d893ec756325e617e74757
           python3 -m venv --system-site-packages "$RUNNER_TEMP/g23-venv"
           "$RUNNER_TEMP/g23-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==45.0.7' 'pyftpdlib==2.0.1' 'pyopenssl==25.1.0'
-          "$RUNNER_TEMP/g23-venv/bin/python" -m py_compile fuente-publicador/deployment/scripts/pub-v109g23c-readonly.py fuente-publicador/deployment/scripts/pub-v109g6d-preflight.py
-      - name: Cotejo de lectura y ensayo FTPS local
+          "$RUNNER_TEMP/g23-venv/bin/python" -m py_compile fuente-publicador/deployment/scripts/pub-v109g23d-readonly.py fuente-publicador/deployment/scripts/pub-v109g6d-preflight.py fuente-publicador/deployment/scripts/pub-v109g23d-order.py
+      - name: Recuperar evidencia G23C acreditada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/msanzana/rutahyd2/actions/artifacts/15908893826 > artefacto-g23c.json
+          python3 - <<'PY'
+          import json
+          a=json.load(open('artefacto-g23c.json'))
+          assert a['id']==15908893826 and a['expired'] is False
+          assert a['workflow_run']['id']==47466777800
+          assert a['digest']=='sha256:69e016a87f549b668efcf78c063180807c17f51678952bfaa89f5ac6921a97e1'
+          PY
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 12 --retry-all-errors --retry-delay 5 --max-time 120 --max-filesize 157286400 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15908893826/zip" -o "$RUNNER_TEMP/g23c.zip"
+          printf '%s  %s\n' '69e016a87f549b668efcf78c063180807c17f51678952bfaa89f5ac6921a97e1' "$RUNNER_TEMP/g23c.zip" | sha256sum --check --strict
+          python3 - <<'PY'
+          import os,json,zipfile,hashlib
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'g23c.zip') as z:
+              assert z.testzip() is None
+              assert sorted(z.namelist())==['respaldo.cifrado.json','resultado.json']
+              raw=z.read('resultado.json')
+              r=json.loads(raw)
+              assert r['encrypted_sha256']==hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()
+              assert r['version']=='V109G23C' and r['preflight_run']=='47466777800'
+              p=Path('evidencia-g23c');p.mkdir()
+              (p/'resultado.json').write_bytes(raw)
+          print('G23D_EVIDENCIA_ARTEFACTO_OK')
+          PY
+      - name: Cotejo y ensayo del orden definitivo
         env:
           FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
         run: |
           set -euo pipefail
           set +x
           umask 077
-          "$RUNNER_TEMP/g23-venv/bin/python" fuente-publicador/deployment/scripts/pub-v109g23c-readonly.py
+          "$RUNNER_TEMP/g23-venv/bin/python" fuente-publicador/deployment/scripts/pub-v109g23d-readonly.py
       - name: Almacenar respaldo cifrado y resultado
         id: respaldo
         uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g23c-respaldo-${{ github.run_id }}
-          path: respaldo-g23c/
+          name: rutahd-v109g23d-respaldo-${{ github.run_id }}
+          path: respaldo-g23d/
           retention-days: 30
           if-no-files-found: error
       - name: Verificar retorno del artefacto
@@ -155,13 +133,17 @@ jobs:
               assert z.testzip() is None
               assert sorted(z.namelist())==['respaldo.cifrado.json','resultado.json']
               for name in z.namelist():
-                  assert z.read(name)==(Path('respaldo-g23c')/name).read_bytes()
+                  assert z.read(name)==(Path('respaldo-g23d')/name).read_bytes()
               r=json.loads(z.read('resultado.json'))
               assert r['encrypted_sha256']==hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()
               assert r['remote_writes']==0 and r['publication_enabled'] is False
               assert len(r['plan_hypothetical'])==49
               assert r['blockers']==[] and r['local_rollback_cases']==49 and r['isolated_ftps_rollback_cases']==49
               assert r['estado']=='AUDITORIA_COMPLETA_PUBLICACION_BLOQUEADA'
-          print('G23C_RESPALDO_RETORNO_OK')
-          print('G23C_AUDITORIA_OK_PUBLICACION_BLOQUEADA')
+              assert r['version']=='V109G23D' and r['protected_test_count']==3 and r['precondition_cases']==3
+              plan=r['plan_hypothetical']
+              assert r['plan_sha256']==hashlib.sha256(json.dumps(plan,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+              assert plan[-1]['path']=='frontend/index.html'
+          print('G23D_RESPALDO_RETORNO_OK')
+          print('G23D_AUDITORIA_OK_PUBLICACION_BLOQUEADA')
           PY

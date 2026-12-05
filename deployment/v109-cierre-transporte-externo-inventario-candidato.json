@@ -7,7 +7,7 @@
       "area": "backend",
       "repository": "msanzana/rutahyd2",
       "base": "1a0b28a972c09bf5f18d27e3cf045ea2d30abf4a",
-      "candidate": "311d57f1e7108b8707b756929179dea0938e9353"
+      "candidate": "587e9b74f433c9c40c0c16eb71d13e240b1c0e21"
     },
     {
       "area": "frontend",
@@ -27,14 +27,15 @@
   "ddl_applied": false,
   "local_syntax_verified": true,
   "document_contract_cases": 23,
-  "authenticated_integration_verified": false,
+  "authenticated_integration_verified": true,
   "production_plan_verified": false,
   "production_writes_authorized": false,
   "notes": [
     "Git comparison only; no actual FTPS hashes or dependencies revalidated.",
     "routes/api.php was a protected path in G23D; new explicit route requires reauthorization and reconciliation, never silently remove the protection.",
     "All feature guards remain closed. DDL55 and functional integration remain pending.",
-    "Commit actualizado exclusivamente por fixture de integración; 55 archivos runtime sin cambios. DDL55 cotejado con ZIP posterior DDL54 SHA256 70dfb4280b7e480461f625d0af339201bbd0d010f12863469eb6a17c724e99e2: PK y tipos compatibles, sin colisiones de tabla, columna ni nombres de restricciones."
+    "Commit actualizado exclusivamente por fixture de integración; 55 archivos runtime sin cambios. DDL55 cotejado con ZIP posterior DDL54 SHA256 70dfb4280b7e480461f625d0af339201bbd0d010f12863469eb6a17c724e99e2: PK y tipos compatibles, sin colisiones de tabla, columna ni nombres de restricciones.",
+    "Fixture HTTP del delta terminado exit0; DDL55 aplicado solo en fixture, despacho y recepción parcial/total, idempotencia, CPP y compatibilidad interna. No prueba DOM, concurrencia real, DTE auténtico ni base productiva. Proteger y reconciliar routes/api.php: hash live histórico 42641e2b58ce11cc2ed9ef3d0564ccf1ba313d91d18d080f8a4fdcea52bac9d9 no equivale al blob Git base f3f04c2d2c537b447368debfc9cb8f9c153ed8e2; sólo cambio anclado de nueva ruta previa autorización, jamás copiar archivo completo sobre bytes divergentes."
   ],
   "files": [
     {
@@ -477,5 +478,7 @@
       "protected_previous": false,
       "reconciliation_required": true
     }
-  ]
+  ],
+  "integration_environment": "MariaDB 10.4.32 aislada Windows, PHP 8.4.22, Laravel 13.45.0, JWT 7.2.2, Brick Math 1.0.0; datos sinteticos, HTTP kernel real",
+  "integration_production_verified": false
 }

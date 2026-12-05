@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Transaccion protegida V109G23E
+name: Ruta H&D - Transaccion protegida V109G23E1
 on:
   workflow_dispatch:
 permissions:
@@ -30,7 +30,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: d68261e2eb6701cf3c2bedbe0ecfffaefed92fbf
+          ref: ccb15b5de8d3f38969db736acbd9a59d780548bd
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -38,7 +38,7 @@ jobs:
       - name: Preparar entorno aislado
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/g23e-venv"
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/g23e-venv"
           "$RUNNER_TEMP/g23e-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==45.0.7' 'pyftpdlib==2.0.1' 'pyopenssl==25.1.0'
           "$RUNNER_TEMP/g23e-venv/bin/python" -m py_compile deployment/scripts/pub-v109g23e-transaction.py deployment/scripts/pub-v109g23e-test.py deployment/scripts/pub-v109g6d-preflight.py
           node --check deployment/scripts/pub-v109g23e-http.cjs
@@ -86,7 +86,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g23e-validacion-${{ github.run_id }}
+          name: rutahd-v109g23e1-validacion-${{ github.run_id }}
           path: resultado-g23e/
           retention-days: 30
           if-no-files-found: warn

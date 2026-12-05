@@ -1,0 +1,85 @@
+name: Ruta H&D - Validacion consolidada V109G23I
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rutahd2-ftps-staging
+  cancel-in-progress: false
+jobs:
+  validar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2ffb26c8b33dff014c9cc3241a7bc185709f8079
+          persist-credentials: false
+      - name: Recuperar plan D y evidencia H
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = msanzana/rutahyd2
+          mkdir -p evidencia-g23d resultado-g23i
+          for spec in '47470515836 15911223013 dc1fda0dc25da221fe7bfe564f31dd0c5780ca7e c1fc4b5a6d06d8aa5021b1955d8680986b843ed2de9df28009b68a13539c6de7 d' '47484776561 15917548501 2cebee797934f74b1f8150c333deb7402c105e7b 351b3d9c9b73b78e85750a003b8bbbdd8ec5827433c5f3a6c04d4588f7eb130b h'; do
+            read -r run artifact commit digest label <<< "$spec"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$RUNNER_TEMP/run-$label.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" > "$RUNNER_TEMP/artifact-$label.json"
+            python3 - "$run" "$artifact" "$commit" "$digest" "$label" <<'PY'
+          import json,os,sys
+          from pathlib import Path
+          run,artifact,commit,digest,label=sys.argv[1:]
+          p=Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((p/f'run-{label}.json').read_text())
+          a=json.loads((p/f'artifact-{label}.json').read_text())
+          assert r['id']==int(run) and r['head_sha']==commit and r['head_branch']=='main'
+          assert r['event']=='workflow_dispatch' and r['status']=='completed' and r['conclusion']=='success'
+          assert a['id']==int(artifact) and not a['expired'] and a['workflow_run']['id']==int(run)
+          assert a['digest']=='sha256:'+digest
+          PY
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 5 --max-time 120 --max-filesize 157286400 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" -o "$RUNNER_TEMP/g23-$label.zip"
+            printf '%s  %s\n' "$digest" "$RUNNER_TEMP/g23-$label.zip" | sha256sum --check --strict
+          done
+          python3 - <<'PY'
+          import json,hashlib,zipfile,os
+          from pathlib import Path
+          p=Path(os.environ['RUNNER_TEMP'])
+          with zipfile.ZipFile(p/'g23-d.zip') as z:
+              assert z.testzip() is None and sorted(z.namelist())==['respaldo.cifrado.json','resultado.json']
+              raw=z.read('resultado.json');d=json.loads(raw)
+              assert d['version']=='V109G23D' and d['plan_sha256']=='beac8e422bd38eb545a9531955322a0990da6bb2b4bd577eee464c3503d4d723'
+              assert d['encrypted_sha256']==hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()
+              Path('evidencia-g23d/resultado.json').write_bytes(raw)
+          with zipfile.ZipFile(p/'g23-h.zip') as z:
+              assert z.testzip() is None and z.namelist()==['ensayo.log']
+              lines=z.read('ensayo.log').decode().splitlines()
+              assert 'G23H_INTEGRACION_AISLADA_OK PUBLICACION_BLOQUEADA' in lines
+              assert 'G23H_GUARDAS_OK casos=8' in lines
+          print('G23I_ORIGEN_OK')
+          PY
+      - name: Integrar plan completo en FTPS aislado
+        run: |
+          set -euo pipefail
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/g23i-venv"
+          "$RUNNER_TEMP/g23i-venv/bin/python" -m pip install --disable-pip-version-check 'pyftpdlib==2.0.1' 'pyopenssl==25.1.0' 'cryptography==45.0.7'
+          "$RUNNER_TEMP/g23i-venv/bin/python" -m py_compile deployment/scripts/pub-v109g23i-integration.py deployment/scripts/pub-v109g23i-dependencies.py
+          "$RUNNER_TEMP/g23i-venv/bin/python" deployment/scripts/pub-v109g23i-integration.py 2>&1 | tee resultado-g23i/integracion.log
+          grep -Fx 'G23I_INTEGRACION_OK archivos=49 protecciones=3 casos=3 PUBLICACION_BLOQUEADA' resultado-g23i/integracion.log
+      - name: Recotejar 29 dependencias productivas sin escribir
+        env:
+          FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/g23i-venv/bin/python" deployment/scripts/pub-v109g23i-dependencies.py 2>&1 | tee resultado-g23i/dependencias.log
+          grep -Fx 'G23I_DEPENDENCIAS_OK casos=29 PUBLICACION_BLOQUEADA' resultado-g23i/dependencias.log
+      - name: Guardar evidencias
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rutahd-v109g23i-validacion-${{ github.run_id }}
+          path: resultado-g23i/
+          retention-days: 30
+          if-no-files-found: warn

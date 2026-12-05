@@ -128,3 +128,7 @@ Origen: instrucción expresa del titular del proyecto.
 
 ## Recuperación ante interrupción — G23F (2026-12-05)
 - Un journal local fsync no acredita persistencia tras pérdida del runner. No habilitar escritura ni recuperación automática sin copia externa durable verificable y vinculación al plan/respaldo/ejecución. Una divergencia no reconocida, journal truncado o ambiguo, o guarda cambiada exige revisión manual. No inferir ausencia de un archivo a partir de error TLS o listado fallido.
+
+
+## Checkpoint remoto — G23G
+- Distinguir persistencia fuera del runner de custodia independiente de GitHub. Un artefacto sintético con retención limitada no acredita registro productivo durable antes de cada escritura. No habilitar publicación hasta acreditar ese contrato y custodia externa; no compartir claves privadas ni frases.

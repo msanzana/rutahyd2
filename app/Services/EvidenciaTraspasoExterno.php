@@ -44,10 +44,19 @@ final class EvidenciaTraspasoExterno
     private function acreditarEnlace(object $t,object $o):void{
         abort_unless(DB::table('inventario_traspasos_operaciones')->where('traspaso_id',$t->id)->where('operacion_id',$o->id)->where('etapa','DESPACHO')->lockForUpdate()->first(),409,'Enlace documental no acreditado.');
     }
-    public function leer(object $t,object $o):array{
-        $this->transaccion();$pair=$this->par($t);$this->acreditarEnlace($t,$o);
+    public function leer(object $t,object $o,bool $actual=true):array{
+        $this->transaccion();$pair=$actual?$this->par($t):null;$this->acreditarEnlace($t,$o);
         $r=DB::table(self::TABLA)->where('traspaso_id',$t->id)->lockForUpdate()->first();
         abort_unless($r&&(int)$r->operacion_id===(int)$o->id&&(int)$r->creado_por===(int)$o->creado_por&&(int)$o->sucursal_id===(int)$t->sucursal_origen_id&&$o->clase==='TRASPASO'&&(int)$o->motivo_codigo_snapshot===709,409,'Vínculo documental inválido.');
+        if(!$actual){
+            // Para consulta histórica y valorización no exigir que siga habilitado el par.
+            abort_unless(($t->alcance_traslado??'INTERNO')==='EXTERNO'&&$t->modalidad==='DESPACHO_RECEPCION'&&$t->guia_despacho_id===null,409,'Alcance histórico inválido.');
+            try{$pair=json_decode($r->snapshot_documental,true,32,JSON_THROW_ON_ERROR);}
+            catch(JsonException){abort(409,'Snapshot inválido.');}
+            abort_unless(is_array($pair),409,'Snapshot inválido.');
+            foreach(['sucursal_origen'=>'sucursal_origen_id','sucursal_destino'=>'sucursal_destino_id','origen'=>'bodega_origen_id','destino'=>'bodega_destino_id'] as $k=>$v)
+                abort_unless((string)($pair[$k]??'')===(string)$t->$v,409,'Identidad histórica alterada.');
+        }
         try{$snap=(new DocumentoTraspasoExterno())->verificar($r,$pair,$this->items($t));}
         catch(InvalidArgumentException|JsonException){abort(409,'Integridad documental no acreditada.');}
         return [$r,$snap];
@@ -63,8 +72,8 @@ final class EvidenciaTraspasoExterno
         abort_unless(DB::table(self::TABLA)->where('traspaso_id',$t->id)->whereNull('revisado_por')->update(['revisado_por'=>$uid,'revisado_en'=>now()])===1,409,'Revisión concurrente.');
         DB::table('inventario_operaciones')->where('id',$o->id)->update(['revision_tributaria'=>'REVISADA']);
     }
-    public function acreditarRevision(object $t,object $o,bool $despacho=false):array{
-        [$r,$snap]=$this->leer($t,$o);
+    public function acreditarRevision(object $t,object $o,bool $despacho=false,bool $actual=true):array{
+        [$r,$snap]=$this->leer($t,$o,$actual);
         abort_unless($r->revisado_por!==null&&$r->revisado_en!==null&&(int)$r->revisado_por===(int)$o->aprobado_por&&(int)$r->revisado_por!==(int)$r->creado_por&&$o->revision_tributaria==='REVISADA'&&(string)$o->referencia_folio===$snap['folio'],409,'Revisión documental no acreditada.');
         if($despacho){
             try{(new DocumentoTraspasoExterno())->exigirVentanaDespacho($snap,new DateTimeImmutable('now',new DateTimeZone('America/Santiago')));}
@@ -74,7 +83,7 @@ final class EvidenciaTraspasoExterno
     }
     /** No devuelve bytes ni datos del transportista a listados. */
     public function resumen(object $t,object $o):array{
-        [$r,$snap]=$this->leer($t,$o);
-        return ['folio'=>$snap['folio'],'fecha_emision'=>$snap['fecha_emision'],'contrato_sha256'=>$r->contrato_sha256,'revisado'=>$r->revisado_por!==null];
+        [$r,$snap]=$this->leer($t,$o,false);
+        return ['folio'=>$snap['folio'],'fecha_emision'=>$snap['fecha_emision'],'contrato_sha256'=>$r->contrato_sha256,'revisado'=>$r->revisado_por!==null,'snapshot'=>$snap];
     }
 }

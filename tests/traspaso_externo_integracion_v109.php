@@ -131,6 +131,9 @@ http('POST','/'.$tid.'/aprobar',1,409,$ap);
 http('POST','/'.$tid.'/aprobar',2,409,['version'=>1,'motivo'=>'Sin evidencia']);
 http('POST','/'.$tid.'/aprobar',2,409,array_replace($ap,['contrato_documental_sha256'=>str_repeat('0',64)]));
 http('POST','/'.$tid.'/aprobar',2,200,$ap);
+// El fixture alcanzó throttle:20,1 al concentrar rechazos y aprobaciones.
+// Avanzar solo el reloj de prueba entre etapas; no alterar middleware ni límites.
+\Illuminate\Support\Carbon::setTestNow(now()->addSeconds(61));
 $conf=['version'=>2,'token_confirmacion'=>(string)Str::uuid()];
 $tbl='inventario_traspasos_documentos_externos';$original=DB::table($tbl)->where('traspaso_id',$tid)->first();
 DB::table($tbl)->where('traspaso_id',$tid)->update(['documento_pdf'=>"%PDF-1.4\nAlterado"]);

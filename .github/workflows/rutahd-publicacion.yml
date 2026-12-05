@@ -1,5 +1,4 @@
-
-name: Ruta H&D - Transaccion protegida V109G23E1
+name: Ruta H&D - Transaccion protegida V109G23E2
 on:
   workflow_dispatch:
 permissions:
@@ -30,7 +29,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: ccb15b5de8d3f38969db736acbd9a59d780548bd
+          ref: fcc209cc6a38651700ee0756d4d8707b2de7e9d8
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -75,8 +74,9 @@ jobs:
       - name: Ensayar transaccion FTPS aislada
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/g23e-venv/bin/python" deployment/scripts/pub-v109g23e-test.py | tee "$RUNNER_TEMP/g23e-test.log"
-          grep -Fx 'G23E_TRANSACCION_AISLADA_OK casos=8' "$RUNNER_TEMP/g23e-test.log"
+          mkdir -p resultado-g23e
+          "$RUNNER_TEMP/g23e-venv/bin/python" deployment/scripts/pub-v109g23e-test.py 2>&1 | tee resultado-g23e/ensayo.log
+          grep -Fx 'G23E_TRANSACCION_AISLADA_OK casos=8' resultado-g23e/ensayo.log
       - name: Comprobar HTTPS y rechazo JWT en produccion sin escribir
         run: |
           set -euo pipefail
@@ -86,7 +86,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g23e1-validacion-${{ github.run_id }}
+          name: rutahd-v109g23e2-validacion-${{ github.run_id }}
           path: resultado-g23e/
           retention-days: 30
           if-no-files-found: warn

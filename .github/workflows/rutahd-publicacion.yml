@@ -1,5 +1,5 @@
 
-name: Ruta H&D - Preflight solo lectura V109G23
+name: Ruta H&D - Reconciliacion solo lectura V109G23B
 on:
   workflow_dispatch:
 permissions:
@@ -31,9 +31,17 @@ jobs:
           assert r['event']=='workflow_dispatch'
           print('G23_EVIDENCIA_OK')
           PY
+          gh api repos/msanzana/rutahyd2/actions/runs/47368536710 > preflight.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('preflight.json'))
+          assert r['id']==47368536710 and r['head_sha']=='24b162e5fe3e2276f5f2ed7399b5b4d7fbc0ca75'
+          assert r['status']=='completed' and r['conclusion']=='success' and r['event']=='workflow_dispatch'
+          print('G23B_EVIDENCIA_OK')
+          PY
       - uses: actions/checkout@v4
         with:
-          ref: c1317473f1186d89a8dc458188bf4c86adf750be
+          ref: 17d81700c521f8e11d821eab513df6aaf70ad184
           path: fuente-publicador
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -58,10 +66,10 @@ jobs:
       - name: Preparar auditoria
         run: |
           set -euo pipefail
-          test "$(git -C fuente-publicador rev-parse HEAD)" = c1317473f1186d89a8dc458188bf4c86adf750be
+          test "$(git -C fuente-publicador rev-parse HEAD)" = 17d81700c521f8e11d821eab513df6aaf70ad184
           python3 -m venv --system-site-packages "$RUNNER_TEMP/g23-venv"
           "$RUNNER_TEMP/g23-venv/bin/python" -m pip install --disable-pip-version-check 'cryptography==45.0.7'
-          "$RUNNER_TEMP/g23-venv/bin/python" -m py_compile fuente-publicador/deployment/scripts/pub-v109g23-readonly.py fuente-publicador/deployment/scripts/pub-v109g6d-preflight.py
+          "$RUNNER_TEMP/g23-venv/bin/python" -m py_compile fuente-publicador/deployment/scripts/pub-v109g23b-readonly.py fuente-publicador/deployment/scripts/pub-v109g6d-preflight.py
       - name: Cotejo FTPS y respaldo cifrado solo lectura
         env:
           FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
@@ -69,13 +77,13 @@ jobs:
           set -euo pipefail
           set +x
           umask 077
-          "$RUNNER_TEMP/g23-venv/bin/python" fuente-publicador/deployment/scripts/pub-v109g23-readonly.py
+          "$RUNNER_TEMP/g23-venv/bin/python" fuente-publicador/deployment/scripts/pub-v109g23b-readonly.py
       - name: Almacenar respaldo cifrado y resultado
         id: respaldo
         uses: actions/upload-artifact@v4
         with:
-          name: rutahd-v109g23-respaldo-${{ github.run_id }}
-          path: respaldo-g23/
+          name: rutahd-v109g23b-respaldo-${{ github.run_id }}
+          path: respaldo-g23b/
           retention-days: 30
           if-no-files-found: error
       - name: Verificar retorno del artefacto
@@ -96,12 +104,12 @@ jobs:
               assert z.testzip() is None
               assert sorted(z.namelist())==['respaldo.cifrado.json','resultado.json']
               for name in z.namelist():
-                  assert z.read(name)==(Path('respaldo-g23')/name).read_bytes()
+                  assert z.read(name)==(Path('respaldo-g23b')/name).read_bytes()
               r=json.loads(z.read('resultado.json'))
               assert r['encrypted_sha256']==hashlib.sha256(z.read('respaldo.cifrado.json')).hexdigest()
               assert r['remote_writes']==0 and r['publication_enabled'] is False
               assert len(r['plan_hypothetical'])==49
               assert r['estado']=='AUDITORIA_COMPLETA_PUBLICACION_BLOQUEADA'
-          print('G23_RESPALDO_RETORNO_OK')
-          print('G23_AUDITORIA_OK_PUBLICACION_BLOQUEADA')
+          print('G23B_RESPALDO_RETORNO_OK')
+          print('G23B_AUDITORIA_OK_PUBLICACION_BLOQUEADA')
           PY

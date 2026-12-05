@@ -7,7 +7,7 @@
       "area": "backend",
       "repository": "msanzana/rutahyd2",
       "base": "1a0b28a972c09bf5f18d27e3cf045ea2d30abf4a",
-      "candidate": "09c02ded9ad8240c4ddfe4e6d976bd9b5b6f5b54"
+      "candidate": "311d57f1e7108b8707b756929179dea0938e9353"
     },
     {
       "area": "frontend",
@@ -33,7 +33,8 @@
   "notes": [
     "Git comparison only; no actual FTPS hashes or dependencies revalidated.",
     "routes/api.php was a protected path in G23D; new explicit route requires reauthorization and reconciliation, never silently remove the protection.",
-    "All feature guards remain closed. DDL55 and functional integration remain pending."
+    "All feature guards remain closed. DDL55 and functional integration remain pending.",
+    "Commit actualizado exclusivamente por fixture de integración; 55 archivos runtime sin cambios. DDL55 cotejado con ZIP posterior DDL54 SHA256 70dfb4280b7e480461f625d0af339201bbd0d010f12863469eb6a17c724e99e2: PK y tipos compatibles, sin colisiones de tabla, columna ni nombres de restricciones."
   ],
   "files": [
     {

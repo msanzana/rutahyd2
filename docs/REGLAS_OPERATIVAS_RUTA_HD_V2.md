@@ -144,3 +144,7 @@ Origen: instrucción expresa del titular del proyecto.
 
 ## Cierre antes de pausa — 2026-12-05
 - Por instrucción del titular, cerrar pendientes actuales antes de inspección general, corregir observaciones y documentar versión estable para pausa de Ruta H&D mientras continúa SII_DTE. No iniciar V110 ni ampliar alcance; conservar guardas, autorización expresa y evidencias reales. No sustituir el cierre por nuevas simulaciones ni anticipar inspección general.
+
+
+## Custodia OneDrive — 2026-12-05
+- Por autorización del titular, conservar respaldos cifrados en carpeta privada de OneDrive. Validar SHA256 de origen y destino; distinguir copia local verificada de sincronización cloud e independencia del almacén durable por escritura. No almacenar clave privada ni frase junto a copias, no persistir URLs temporales. No declarar recuperación real sin prueba ni habilitar producción sin preflight y autorización.

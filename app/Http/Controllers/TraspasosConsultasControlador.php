@@ -6,6 +6,7 @@ use App\Services\ContextoCompras;
 use App\Services\PlanCantidadesTraspaso;
 use App\Services\ComprobanteTraspasoPdf;
 use App\Services\HabilitacionTraspasos;
+use App\Services\EvidenciaTraspasoExterno;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -30,7 +31,7 @@ final class TraspasosConsultasControlador extends Controller
           ->where('e.codigo','<>','INV_ANULADA')
           ->whereExists(fn($q)=>$q->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','t.bodega_origen_id')->whereColumn('bs.sucursal_id','t.sucursal_origen_id'))
           ->whereExists(fn($q)=>$q->selectRaw('1')->from('inventario_bodegas_sucursales as bs')->whereColumn('bs.bodega_id','t.bodega_destino_id')->whereColumn('bs.sucursal_id','t.sucursal_destino_id'))
-          ->select('t.id','t.sucursal_origen_id','t.sucursal_destino_id','t.numero_interno','t.modalidad','t.estado as estado_traspaso','t.bodega_origen_id','t.bodega_destino_id','bo.nombre as bodega_origen','bd.nombre as bodega_destino','t.creado_en','t.creado_por','t.guia_despacho_id','o.id as operacion_id','o.version','o.justificacion','e.codigo as estado_operacion','e.nombre as estado_operacion_nombre');
+          ->select('t.alcance_traslado','t.id','t.sucursal_origen_id','t.sucursal_destino_id','t.numero_interno','t.modalidad','t.estado as estado_traspaso','t.bodega_origen_id','t.bodega_destino_id','bo.nombre as bodega_origen','bd.nombre as bodega_destino','t.creado_en','t.creado_por','t.guia_despacho_id','o.id as operacion_id','o.version','o.justificacion','e.codigo as estado_operacion','e.nombre as estado_operacion_nombre');
     }
     public function listar(Request $r){
         $v=$r->validate(['buscar'=>'nullable|string|max:120','page'=>'nullable|integer|min:1','modalidad'=>'nullable|in:INMEDIATO,DESPACHO_RECEPCION','estado'=>'nullable|in:BORRADOR,DESPACHADO,PARCIAL,RECIBIDO','bodega_origen_id'=>'nullable|integer|min:1','bodega_destino_id'=>'nullable|integer|min:1']);
@@ -40,7 +41,7 @@ final class TraspasosConsultasControlador extends Controller
         foreach(['modalidad','estado','bodega_origen_id','bodega_destino_id'] as $key)if(isset($v[$key]))$q->where('t.'.$key,$v[$key]);
         $page=$q->orderByDesc('t.id')->paginate(25,['*'],'page',(int)($v['page']??1))->toArray();
         $gate=new HabilitacionTraspasos();
-        $page['escrituras_habilitadas']=$gate->puedeCrear($sid)||$gate->intersucursal($sid)!==[];
+        $page['escrituras_habilitadas']=$gate->puedeOperar($sid);
         $page['creacion_habilitada']=$gate->puedeCrear($sid);
         return response()->json($page)->header('Cache-Control','no-store');
     }
@@ -54,7 +55,17 @@ final class TraspasosConsultasControlador extends Controller
               ->where('b.id',$p['destino'])->where('bs.sucursal_id',$p['sucursal_destino'])->where('b.activo',1)->where('s.activo',1)->first(['b.id','b.nombre','s.codigo as sucursal']);
             if($dest&&$b->contains(fn($v)=>(int)$v->id===$p['origen']))$out[]=['origen'=>$p['origen'],'destino'=>(int)$dest->id,'nombre'=>$dest->nombre,'sucursal'=>$dest->sucursal];
         }
-        return response()->json(['bodegas'=>$b,'destinos_intersucursal'=>$out])->header('Cache-Control','no-store');
+        $externos=[];
+        foreach($gate->externos($sid) as $p){
+            if($p['sucursal_origen']!==$sid||!$b->contains(fn($v)=>(int)$v->id===$p['origen']))continue;
+            $dest=DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->join('sucursales as s','s.id','=','bs.sucursal_id')
+                ->where('b.id',$p['destino'])->where('bs.sucursal_id',$p['sucursal_destino'])->where('b.activo',1)->where('s.activo',1)->get(['b.id','b.nombre','s.codigo as sucursal']);
+            if($dest->count()!==1)continue;
+            $d=$dest->first();
+            $externos[]=['origen'=>$p['origen'],'destino'=>(int)$d->id,'nombre'=>$d->nombre,'sucursal'=>$d->sucursal,'rut_emisor'=>$p['rut_emisor'],
+                'direccion_origen'=>$p['direccion_origen'],'direccion_destino'=>$p['direccion_destino'],'comuna_origen'=>$p['comuna_origen'],'comuna_destino'=>$p['comuna_destino']];
+        }
+        return response()->json(['bodegas'=>$b,'destinos_intersucursal'=>$out,'destinos_externos'=>$externos])->header('Cache-Control','no-store');
     }
     private function datos(Request $r,int $id): array {
         return DB::transaction(function()use($r,$id){
@@ -70,12 +81,29 @@ final class TraspasosConsultasControlador extends Controller
             }
             $active=$ops->first(fn($o)=>$o->etapa==='RECEPCION'&&in_array($o->estado,['INV_PEND_APROBACION','INV_APROBADA'],true));
             $gate=new HabilitacionTraspasos();$origin=$gate->permiteEtapa($t,$sid,false);$dest=$gate->permiteEtapa($t,$sid,true);
-            return ['traspaso'=>$t,'detalles'=>$lines,'operaciones'=>$ops,'recepcion_activa'=>$active?->id,'usuario_actual_id'=>(int)$r->user()->id,
+            $documento=null;
+            if($t->alcance_traslado==='EXTERNO'){
+                $dispatch=DB::table('inventario_operaciones')->where('id',$t->operacion_id)->lockForUpdate()->first();abort_unless($dispatch,409,'Despacho sin operación.');
+                $documento=(new EvidenciaTraspasoExterno())->resumen($t,$dispatch);
+            }
+            return ['traspaso'=>$t,'detalles'=>$lines,'operaciones'=>$ops,'documentacion_externa'=>$documento,'recepcion_activa'=>$active?->id,'usuario_actual_id'=>(int)$r->user()->id,
                 'escrituras_habilitadas'=>$origin||$dest,'puede_despachar'=>$origin,'puede_recibir'=>$dest,
                 'rol_sucursal'=>(int)$t->sucursal_origen_id===(int)$t->sucursal_destino_id?'LOCAL':((int)$t->sucursal_origen_id===$sid?'ORIGEN':'DESTINO')];
         },3);
     }
     public function ver(Request $r,int $id){return response()->json($this->datos($r,$id))->header('Cache-Control','no-store');}
+    public function documentacion(Request $r,int $id,string $tipo){
+        abort_unless(in_array($tipo,['documento','consulta'],true),404);
+        return DB::transaction(function()use($r,$id,$tipo){
+            $data=$this->datos($r,$id);$t=$data['traspaso'];
+            abort_unless($t->alcance_traslado==='EXTERNO',404);
+            $o=DB::table('inventario_operaciones')->where('id',$t->operacion_id)->lockForUpdate()->first();
+            abort_unless($o,404);
+            [$row]=(new EvidenciaTraspasoExterno())->leer($t,$o,false);
+            $bytes=$tipo==='documento'?$row->documento_pdf:$row->consulta_pdf;
+            return response($bytes,200,['Content-Type'=>'application/pdf','Content-Disposition'=>'attachment; filename="traspaso-'.$id.'-'.$tipo.'.pdf"','Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);
+        },3);
+    }
     public function pdf(Request $r,int $id){
         $data=$this->datos($r,$id);$pdf=(new ComprobanteTraspasoPdf())->generar($data);
         return response($pdf,200,['Content-Type'=>'application/pdf','Content-Disposition'=>'inline; filename="traspaso-'.$id.'.pdf"','Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);

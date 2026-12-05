@@ -24,6 +24,9 @@ final class ComprobanteTraspasoPdf
         $add=function(string $s)use(&$rows){foreach($this->wrap($s,78) as $line)$rows[]=$line;};
         $add('Estado del traspaso: '.$h->estado_traspaso.' | '.$h->estado_operacion_nombre);
         $add('Modalidad: '.($h->modalidad==='INMEDIATO'?'Inmediato':'Despacho y recepción'));
+        if(($h->alcance_traslado??'INTERNO')==='EXTERNO'){
+            $add('Transporte externo documentado. Folio externo: '.($data['documentacion_externa']['folio']??'No acreditado').'. Este comprobante NO reemplaza la guía.');
+        }
         $add('Origen: '.$h->bodega_origen);$add('Destino: '.$h->bodega_destino);
         $add('Fecha de solicitud: '.$h->creado_en);$add('Justificación: '.$h->justificacion);
         $rows[]='';$rows[]='DETALLE DE PRODUCTOS';

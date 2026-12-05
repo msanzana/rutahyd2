@@ -134,6 +134,7 @@ Route::prefix('v1')->middleware('token.rutahd')->group(function(): void {
     }
     Route::get('/inventario/traspasos',[\App\Http\Controllers\TraspasosConsultasControlador::class,'listar'])->middleware('permiso.rutahd:inventario.operaciones.ver');
     Route::get('/inventario/traspasos/bodegas',[\App\Http\Controllers\TraspasosConsultasControlador::class,'bodegas'])->middleware('permiso.rutahd:inventario.operaciones.ver');
+    Route::get('/inventario/traspasos/{id}/documentacion/{tipo}',[\App\Http\Controllers\TraspasosConsultasControlador::class,'documentacion'])->middleware(['permiso.rutahd:inventario.operaciones.ver','throttle:30,1'])->whereNumber('id')->where('tipo','documento|consulta');
     Route::get('/inventario/traspasos/{id}/pdf',[\App\Http\Controllers\TraspasosConsultasControlador::class,'pdf'])->middleware('permiso.rutahd:inventario.operaciones.ver')->whereNumber('id')->middleware('throttle:30,1');
     Route::get('/inventario/traspasos/{id}',[\App\Http\Controllers\TraspasosConsultasControlador::class,'ver'])->middleware('permiso.rutahd:inventario.operaciones.ver')->whereNumber('id');
     // V109C7C: escritura condicionada a configuración cerrada y pares de recinto verificados.

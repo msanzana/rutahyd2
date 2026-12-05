@@ -62,6 +62,38 @@ def read(f,path):
     f.retrbinary('RETR '+path,collect)
     need(b.tell()==size,'Lectura incompleta')
     return b.getvalue()
+def error_info(e,stage):
+    out={'stage':stage,'type':type(e).__name__}
+    if isinstance(e,(ftplib.error_temp,ftplib.error_perm,ftplib.error_reply,ftplib.error_proto)):
+        m=re.match(r'^([1-5][0-9]{2})(?:[ -]|$)',str(e))
+        if m:out['ftp_code']=int(m.group(1))
+    if isinstance(e,ssl.SSLError):
+        reason=getattr(e,'reason',None)
+        if isinstance(reason,str) and re.fullmatch(r'[A-Z0-9_]{1,80}',reason):out['tls_reason']=reason
+    return out
+
+def transient(e):
+    return isinstance(e,(ftplib.error_temp,EOFError,TimeoutError,ConnectionError,ssl.SSLEOFError)) or (isinstance(e,ssl.SSLError) and getattr(e,'reason',None) in ('SHUTDOWN_WHILE_IN_INIT','UNEXPECTED_EOF_WHILE_READING'))
+
+def inspect_fresh(password,remote,stage,baseline=None,expected=None):
+    # Only repeat read operations on fresh verified TLS sessions.
+    # A failed listing or SIZE never establishes absence.
+    for attempt in range(1,4):
+        f=None
+        try:
+            f=connect(password)
+            current=guards(f)
+            if baseline is not None:need(current==baseline,'Guardas divergentes')
+            actual=read(f,remote)
+            if expected is not None:need(actual==expected,'Bytes remotos divergentes')
+            print(json.dumps({'stage':stage,'attempt':attempt,'read_verified':True,'exists':actual is not None}),flush=True)
+            return f,current,actual
+        except Exception as e:
+            if f is not None:f.close()
+            print(json.dumps({**error_info(e,stage),'attempt':attempt,'read_verified':False}),flush=True)
+            if attempt==3 or not transient(e):raise
+            time.sleep(attempt*2)
+
 def guards(f):
     result={}
     for p in GUARDS:
@@ -92,7 +124,11 @@ def test():
         r=subprocess.run(['php','-r',wrapper,str(tmp)],capture_output=True,text=True,timeout=20)
         need(r.returncode==0 and json.loads(r.stdout)=={'estado':'no_disponible'},'Rechazo expirado incorrecto')
     finally:tmp.unlink(missing_ok=True)
+    need(error_info(ftplib.error_temp('421 service unavailable'),'pre_stor_read')['ftp_code']==421,'Codigo FTP no detectado')
+    need(transient(ftplib.error_temp('425 temporary')) and not transient(ftplib.error_perm('530 denied')),'Clasificacion FTP incorrecta')
+    need('secret' not in json.dumps(error_info(ftplib.error_temp('421 secret'),'pre_stor_read')),'Diagnostico expone contenido')
     print('PHP_PROBE_PRUEBA_LOCAL_OK; sin red ni escrituras SQL',flush=True)
+    print('FTPS_DIAGNOSTICO_LOCAL_OK; solo lecturas reintentables',flush=True)
 def execute():
     need(sys.stdin.isatty(),'Ejecutar en consola local interactiva')
     test();check_backup()
@@ -103,18 +139,28 @@ def execute():
     expiry=int(time.time())+900
     data=render(run,token,expiry);digest=sha(data)
     journal_run='phpdiag-'+run
-    f=None;attempted=False;clean=False;result=None;baseline=None;plan=None
+    f=None;attempted=False;clean=False;result=None;baseline=None;plan=None;failure=None;cleanup_failure=None;stage='initial_read'
     try:
-        f=connect(password);baseline=guards(f)
-        need(read(f,remote) is None,'Destino ya existe')
+        f,baseline,actual=inspect_fresh(password,remote,stage)
+        need(actual is None,'Destino ya existe')
+        f.close();f=None
         plan=sha(canonical({'path':remote,'sha256':digest,'expires':expiry,'guards':baseline,'original':'ausente','sql_writes':0}))
+        stage='create_ack'
         ack(journal_run,1,'INTENT_CREATE',plan,{'path':remote,'original':'ausente','candidate_sha256':digest,'guards':baseline,'expires':expiry})
-        need(guards(f)==baseline and read(f,remote) is None,'Precondicion cambio')
+        stage='pre_stor_read'
+        f,_,actual=inspect_fresh(password,remote,stage,baseline)
+        need(actual is None,'Precondicion cambio')
         need(expiry-int(time.time())>180,'Ventana de sonda insuficiente')
+        stage='stor_once'
         attempted=True
         f.storbinary('STOR '+remote,io.BytesIO(data))
-        need(read(f,remote)==data,'STOR no acreditado')
+        f.close();f=None
+        stage='post_stor_read'
+        f,_,actual=inspect_fresh(password,remote,stage,baseline,data)
+        f.close();f=None
+        need(actual==data,'STOR no acreditado')
         print('SONDA_SUBIDA_BYTES_OK',flush=True)
+        stage='https_probe'
         x=subprocess.run(['node',str(ROOT/'dbadmin-php-client.cjs')],input=canonical({'name':name,'token':token}),capture_output=True,timeout=130)
         # Cliente emite solo diagnosticos estructurados sin tokens ni cuerpos HTTP crudos.
         try: result=json.loads(x.stdout)
@@ -127,27 +173,41 @@ def execute():
         body=result.get('result',{})
         need(body.get('run')==run and body.get('escrituras_sql')==0 and body.get('ddl_habilitado') is False,'Respuesta sonda divergente')
         print(json.dumps(result,ensure_ascii=True),flush=True)
+    except Exception as e:
+        failure=error_info(e,stage)
+        print(json.dumps(failure),flush=True)
+        raise
     finally:
         if f is not None:f.close()
         if attempted:
             # Reconectar y comprobar bytes; nunca borrar un archivo divergente.
             try:
-                f=connect(password);actual=read(f,remote)
+                cleanup_stage='cleanup_read'
+                f,_,actual=inspect_fresh(password,remote,cleanup_stage,baseline)
+                f.close();f=None
                 if actual is None:clean=True
                 else:
                     need(actual==data,'Archivo temporal divergente: revision manual')
-                    need(guards(f)==baseline,'Guardas divergentes; revision manual')
+                    cleanup_stage='remove_ack'
                     ack(journal_run,2,'INTENT_REMOVE',plan,{'path':remote,'candidate_sha256':digest,'expires':expiry})
-                    need(read(f,remote)==data and guards(f)==baseline,'Precondicion retiro cambio')
+                    cleanup_stage='pre_delete_read'
+                    f,_,actual=inspect_fresh(password,remote,cleanup_stage,baseline,data)
+                    need(actual==data,'Precondicion retiro cambio')
+                    cleanup_stage='delete_once'
                     f.delete(remote)
-                    need(read(f,remote) is None and guards(f)==baseline,'Retiro no acreditado')
+                    f.close();f=None
+                    cleanup_stage='post_delete_read'
+                    f,_,actual=inspect_fresh(password,remote,cleanup_stage,baseline)
+                    need(actual is None,'Retiro no acreditado')
                     clean=True
                     print('SONDA_RETIRADA_OK',flush=True)
-            except Exception:
+            except Exception as e:
+                cleanup_failure=error_info(e,cleanup_stage)
+                print(json.dumps(cleanup_failure),flush=True)
                 print('RETIRO_PENDIENTE_REVISION_MANUAL; sonda caduca automaticamente; no repetir STOR/DELETE',flush=True)
             finally:
                 if f is not None:f.close()
-        evidence(run,{'run':run,'plan':plan,'path':remote,'candidate_sha256':digest,'expires':expiry,'attempted_upload':attempted,'removed':clean,'result':result,'sql_writes':0})
+        evidence(run,{'run':run,'plan':plan,'path':remote,'candidate_sha256':digest,'expires':expiry,'attempted_upload':attempted,'removed':clean,'result':result,'failure':failure,'cleanup_failure':cleanup_failure,'sql_writes':0})
         password=None;token=None
     need(attempted and clean and result and result['http']==200 and result['result']['estado']=='DB_INTERNA_OK','Diagnostico interno no acreditado')
     print('DB_INTERNA_OK; SONDA_RETIRADA; DDL_BLOQUEADO',flush=True)

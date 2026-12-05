@@ -38,7 +38,7 @@ def transact(rows,originals,targets,connect,read,write,verify,health,journal):
         return 'TRANSFERENCIA_VERIFICADA',len(attempted),[]
     except BaseException as exc:
         if not attempted:
-            record('BLOQUEADO_SIN_ESCRITURAS',type(exc).__name__)
+            record('BLOQUEADO_SIN_ESCRITURAS',dict(tipo=type(exc).__name__,razon=getattr(exc,'reason',None)))
             return 'BLOQUEADO_SIN_ESCRITURAS',0,[]
         # Do not overwrite unexpected external changes. Rollback only attempted
         # paths; a missing original replacement requires manual intervention
@@ -60,5 +60,5 @@ def transact(rows,originals,targets,connect,read,write,verify,health,journal):
         try:health('restaurado')
         except BaseException:errors.append('cotejo_final_http')
         state='ROLLBACK_INCOMPLETO_REQUIERE_INTERVENCION' if errors else 'ROLLBACK_VERIFICADO'
-        record(state,type(exc).__name__)
+        record(state,dict(tipo=type(exc).__name__,razon=getattr(exc,'reason',None)))
         return state,len(attempted),errors

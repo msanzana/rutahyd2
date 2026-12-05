@@ -50,6 +50,13 @@ final class LectorBaseValorizadaInventario
                 ->where('o.motivo_codigo_snapshot',709)->where('o.regla_snapshot','TRASPASO_INTERNO')->where('o.politica_cpp_snapshot','CONSERVAR')->where('o.sucursal_id',$l->sucursal_origen_id)
                 ->select('o.id','o.confirmado_por','o.aprobado_por')->lockForUpdate()->get();
             $op=$ops->first();abort_unless($ops->count()===1&&$op->confirmado_por&&$op->aprobado_por,409,'Tránsito sin despacho confirmado.');
+            $cabecera=DB::table('inventario_traspasos')->where('id',$l->traspaso_id)->lockForUpdate()->first();
+            abort_unless($cabecera,409,'Tránsito sin cabecera.');
+            if(($cabecera->alcance_traslado??'INTERNO')==='EXTERNO'){
+                $completo=DB::table('inventario_operaciones')->where('id',$op->id)->lockForUpdate()->first();
+                abort_unless($completo,409,'Despacho externo sin operación.');
+                (new EvidenciaTraspasoExterno())->acreditarRevision($cabecera,$completo,false,false);
+            }
             $details=DB::table('inventario_operaciones_detalle')->where('operacion_id',$op->id)->where('producto_id',$pid)->lockForUpdate()->get();
             abort_unless($details->count()===2,409,'Detalle de despacho inválido.');
             abort_unless($l->costo_cpp_snapshot!==null,409,'Tránsito sin CPP acreditado.');

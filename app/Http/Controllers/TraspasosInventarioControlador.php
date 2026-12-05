@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Services\ContextoCompras;
 use App\Services\AlcanceTraspasoIntersucursal;
+use App\Services\AlcanceTransporteExterno;
+use App\Services\EvidenciaTraspasoExterno;
 use App\Services\PlanStockTraspaso;
 use App\Services\LectorBaseValorizadaInventario;
 use Brick\Math\BigDecimal;
@@ -19,11 +21,11 @@ final class TraspasosInventarioControlador extends Controller
         abort_unless($id,409,'Estado no configurado.');return (int)$id;
     }
     private function etapa(string $modalidad): string {return $modalidad==='INMEDIATO'?'INMEDIATO':'DESPACHO';}
-    private function evaluar(int $sid,int $from,int $to,string $modalidad,array $items): array {
+    private function evaluar(int $sid,int $from,int $to,string $modalidad,array $items,string $alcance='INTERNO'): array {
         abort_if($from===$to,422,'Seleccione bodegas diferentes.');
         $m=DB::table('inventario_motivos as m')->join('inventario_grupos_motivos as g','g.id','=','m.grupo_id')->join('inventario_tipos_movimiento as t','t.id','=','m.tipo_movimiento_id')->where('m.codigo',709)->where('m.activo',1)->where('g.activo',1)->where('t.activo',1)->select('m.*','g.codigo as grupo_codigo','t.naturaleza','t.codigo as tipo_codigo')->lockForUpdate()->first();
         abort_unless($m&&$m->tipo_codigo==='TRASLADO',409,'Motivo de traspaso no disponible.');
-        [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,$from,$to,$modalidad,'DESPACHO');
+        [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,$from,$to,$modalidad,'DESPACHO',$alcance);
         $bids=[$from,$to];sort($bids);
         $b=DB::table('bodegas as b')->join('inventario_bodegas_sucursales as bs','bs.bodega_id','=','b.id')->whereIn('bs.sucursal_id',[$origin,$dest])->where('b.activo',1)->whereIn('b.id',$bids)->orderBy('b.id')->select('b.id')->lockForUpdate()->get();
         abort_unless($b->pluck('id')->unique()->count()===2,404,'Bodega no autorizada.');
@@ -45,29 +47,38 @@ final class TraspasosInventarioControlador extends Controller
         DB::table('registros_auditoria')->insert(['usuario_id'=>$uid,'accion'=>'INVENTARIO_'.$action,'tipo_entidad'=>'inventario_operaciones','entidad_id'=>$id,'valores_anteriores'=>json_encode(['estado_id'=>$previous],JSON_THROW_ON_ERROR),'valores_nuevos'=>json_encode(['estado_id'=>$state,'observaciones'=>$obs],JSON_THROW_ON_ERROR)]);
     }
     public function crear(Request $r){
-        $v=$r->validate(['bodega_origen_id'=>'required|integer|min:1','bodega_destino_id'=>'required|integer|min:1|different:bodega_origen_id','modalidad'=>'required|in:INMEDIATO,DESPACHO_RECEPCION','items'=>'required|array|min:1|max:50','items.*.producto_id'=>'required|integer|min:1|distinct','items.*.cantidad'=>['required','string','regex:/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,8})?$/D'],'justificacion'=>'required|string|min:10|max:4000','token_creacion'=>'required|uuid']);
+        $v=$r->validate(['bodega_origen_id'=>'required|integer|min:1','bodega_destino_id'=>'required|integer|min:1|different:bodega_origen_id','modalidad'=>'required|in:INMEDIATO,DESPACHO_RECEPCION','items'=>'required|array|min:1|max:50','items.*.producto_id'=>'required|integer|min:1|distinct','items.*.cantidad'=>['required','string','regex:/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,8})?$/D'],'justificacion'=>'required|string|min:10|max:4000','token_creacion'=>'required|uuid','alcance_traslado'=>'sometimes|in:INTERNO,EXTERNO','documento_externo'=>'sometimes|array']);
         $just=trim($v['justificacion']);abort_if(mb_strlen($just)<10,422,'Justificación insuficiente.');
         $token=strtolower($v['token_creacion']);$from=(int)$v['bodega_origen_id'];$to=(int)$v['bodega_destino_id'];
-        $result=DB::transaction(function()use($r,$v,$just,$token,$from,$to){
+        $alcance=$v['alcance_traslado']??'INTERNO';
+        abort_unless(($alcance==='EXTERNO')===isset($v['documento_externo']),422,'Documentación y alcance no coinciden.');
+        $result=DB::transaction(function()use($r,$v,$just,$token,$from,$to,$alcance){
             $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;$uid=(int)$r->user()->id;
-            [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,$from,$to,$v['modalidad'],'DESPACHO');
+            [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,$from,$to,$v['modalidad'],'DESPACHO',$alcance);
+            $doc=null;
+            if($alcance==='EXTERNO'){
+                $pair=(new AlcanceTransporteExterno())->par($origin,$dest,$from,$to);
+                abort_unless($pair!==null,409,'Par externo no acreditado.');
+                $doc=(new EvidenciaTraspasoExterno())->preparar($v['documento_externo'],$pair,$v['items']);
+            }
             $old=DB::table('inventario_operaciones')->where('token_creacion',$token)->lockForUpdate()->first();
             if($old){
                 // Leer cabecera y detalle vigentes: el snapshot pudo preceder al bloqueo de contexto.
                 abort_unless($old->clase==='TRASPASO'&&(int)$old->sucursal_id===$sid&&(int)$old->creado_por===$uid&&$old->justificacion===$just,409,'Token de otra solicitud.');
                 $t=DB::table('inventario_traspasos as t')->join('inventario_traspasos_operaciones as x','x.traspaso_id','=','t.id')->where('x.operacion_id',$old->id)->select('t.*')->lockForUpdate()->first();
-                abort_unless($t&&(int)$t->sucursal_origen_id===$sid&&(int)$t->sucursal_destino_id===$dest&&(int)$t->bodega_origen_id===$from&&(int)$t->bodega_destino_id===$to&&$t->modalidad===$v['modalidad'],409,'Token de otra solicitud.');
+                abort_unless($t&&(int)$t->sucursal_origen_id===$sid&&(int)$t->sucursal_destino_id===$dest&&(int)$t->bodega_origen_id===$from&&(int)$t->bodega_destino_id===$to&&$t->modalidad===$v['modalidad']&&($t->alcance_traslado??'INTERNO')===$alcance,409,'Token de otra solicitud.');
                 $d=DB::table('inventario_traspasos_detalle')->where('traspaso_id',$t->id)->lockForUpdate()->get()->keyBy('producto_id');
                 abort_unless($d->count()===count($v['items']),409,'Token de otra solicitud.');
                 foreach($v['items'] as $i){$l=$d->get((int)$i['producto_id']);abort_unless($l&&BigDecimal::of($l->cantidad_solicitada)->isEqualTo($i['cantidad']),409,'Token de otra solicitud.');}
+                if($doc!==null)(new EvidenciaTraspasoExterno())->comprobarReintento($t,$old,$doc);
                 return ['id'=>(int)$t->id,'operacion_id'=>(int)$old->id,'numero_interno'=>$t->numero_interno,'repetida'=>true];
             }
-            [$m,$plans]=$this->evaluar($sid,$from,$to,$v['modalidad'],$v['items']);
+            [$m,$plans]=$this->evaluar($sid,$from,$to,$v['modalidad'],$v['items'],$alcance);
             $state=$this->estado('INV_PEND_APROBACION');
-            $id=DB::table('inventario_traspasos')->insertGetId(['bodega_origen_id'=>$from,'bodega_destino_id'=>$to,'sucursal_origen_id'=>$origin,'sucursal_destino_id'=>$dest,'modalidad'=>$v['modalidad'],'estado'=>'BORRADOR','creado_por'=>$uid]);
+            $id=DB::table('inventario_traspasos')->insertGetId(['bodega_origen_id'=>$from,'bodega_destino_id'=>$to,'sucursal_origen_id'=>$origin,'sucursal_destino_id'=>$dest,'modalidad'=>$v['modalidad'],'estado'=>'BORRADOR','creado_por'=>$uid]+($alcance==='EXTERNO'?['alcance_traslado'=>'EXTERNO']:[]));
             $num='TRP-'.str_pad((string)$id,8,'0',STR_PAD_LEFT);
             DB::table('inventario_traspasos')->where('id',$id)->update(['numero_interno'=>$num]);
-            $op=DB::table('inventario_operaciones')->insertGetId(['clase'=>'TRASPASO','sucursal_id'=>$sid,'motivo_id'=>$m->id,'estado_id'=>$state,'motivo_codigo_snapshot'=>709,'motivo_nombre_snapshot'=>$m->nombre,'regla_snapshot'=>$m->regla,'politica_cpp_snapshot'=>$m->politica_cpp,'justificacion'=>$just,'indicador_traslado_sii'=>5,'revision_tributaria'=>'NO_APLICA','evaluacion_aviso_sii'=>'NO_APLICA','token_creacion'=>$token,'creado_por'=>$uid]);
+            $op=DB::table('inventario_operaciones')->insertGetId(['clase'=>'TRASPASO','sucursal_id'=>$sid,'motivo_id'=>$m->id,'estado_id'=>$state,'motivo_codigo_snapshot'=>709,'motivo_nombre_snapshot'=>$m->nombre,'regla_snapshot'=>$m->regla,'politica_cpp_snapshot'=>$m->politica_cpp,'justificacion'=>$just,'indicador_traslado_sii'=>5,'revision_tributaria'=>$doc!==null?'PENDIENTE':'NO_APLICA','evaluacion_aviso_sii'=>'NO_APLICA','token_creacion'=>$token,'creado_por'=>$uid]+($doc!==null?['referencia_folio'=>$doc['folio']]:[]));
             DB::table('inventario_operaciones')->where('id',$op)->update(['numero_interno'=>'TRP-OP-'.str_pad((string)$op,8,'0',STR_PAD_LEFT)]);
             DB::table('inventario_traspasos_operaciones')->insert(['traspaso_id'=>$id,'operacion_id'=>$op,'etapa'=>$this->etapa($v['modalidad'])]);
             $n=0;
@@ -79,13 +90,17 @@ final class TraspasosInventarioControlador extends Controller
                     DB::table('inventario_operaciones_detalle')->insert(['operacion_id'=>$op,'numero_linea'=>++$n,'producto_id'=>$pid,'bodega_id'=>$bid,'cantidad'=>$q,'delta_disponible'=>$s['disponible']['delta'],'delta_transito'=>$s['transito']['delta'],'delta_comprometido'=>$s['comprometido']['delta'],'delta_fisico'=>$s['cantidad_fisica']['delta'],'costo_unitario_snapshot'=>$cpp]);
                 }
             }
+            if($doc!==null){
+                [$header,$operation]=$this->cargar((int)$id,$sid);
+                (new EvidenciaTraspasoExterno())->guardar($header,$operation,$doc);
+            }
             $this->historial($op,null,$state,$uid,'CREAR','Solicitud '.$num.' pendiente de aprobación; sin movimiento físico.');
             return ['id'=>(int)$id,'operacion_id'=>(int)$op,'numero_interno'=>$num,'repetida'=>false];
         },3);
         return response()->json($result,$result['repetida']?200:201)->header('Cache-Control','no-store');
     }
     public function aprobar(Request $r,int $id){
-        $v=$r->validate(['version'=>'required|integer|min:1|max:4294967294','motivo'=>'required|string|min:3|max:1000']);
+        $v=$r->validate(['version'=>'required|integer|min:1|max:4294967294','motivo'=>'required|string|min:3|max:1000','contrato_documental_sha256'=>'sometimes|string|regex:/^[a-f0-9]{64}$/D','documento_externo_revisado'=>'sometimes|boolean']);
         $obs=trim($v['motivo']);abort_if(mb_strlen($obs)<3,422,'Motivo insuficiente.');
         return response()->json(DB::transaction(function()use($r,$id,$v,$obs){
             $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;$uid=(int)$r->user()->id;
@@ -97,6 +112,10 @@ final class TraspasosInventarioControlador extends Controller
             $pending=$this->estado('INV_PEND_APROBACION');$approved=$this->estado('INV_APROBADA');
             abort_unless($o&&(int)$o->estado_id===$pending&&(int)$o->version===(int)$v['version']&&(int)$o->creado_por!==$uid&&(int)$o->motivo_codigo_snapshot===709,409,'Estado, versión o aprobador inválido.');
             $this->revisarGuardado($t,$o,$sid);
+            if(($t->alcance_traslado??'INTERNO')==='EXTERNO'){
+                abort_unless(($v['documento_externo_revisado']??false)===true&&isset($v['contrato_documental_sha256']),409,'Debe revisar la guía y evidencia de consulta oficial.');
+                (new EvidenciaTraspasoExterno())->revisar($t,$o,$uid,$v['contrato_documental_sha256']);
+            }
             DB::table('inventario_operaciones')->where('id',$o->id)->update(['estado_id'=>$approved,'version'=>$o->version+1,'aprobado_por'=>$uid,'aprobado_en'=>now()]);
             $this->historial((int)$o->id,$pending,$approved,$uid,'APROBAR',$obs);
             return ['id'=>$id,'operacion_id'=>(int)$o->id,'estado_operacion'=>'INV_APROBADA','estado_traspaso'=>'BORRADOR','version'=>(int)$o->version+1,'movimiento_aplicado'=>false];
@@ -107,7 +126,7 @@ final class TraspasosInventarioControlador extends Controller
             $items=DB::table('inventario_traspasos_detalle')->where('traspaso_id',$t->id)->lockForUpdate()->get();
             abort_unless($items->count()>=1&&$items->count()<=50,409,'Detalle inválido.');
             foreach($items as $l)foreach(['cantidad_despachada','cantidad_recibida','cantidad_regularizada'] as $k)abort_unless(BigDecimal::of($l->$k)->isZero(),409,'Traspaso ya iniciado.');
-            [$m,$plans]=$this->evaluar($sid,(int)$t->bodega_origen_id,(int)$t->bodega_destino_id,$t->modalidad,$items->map(fn($l)=>['producto_id'=>$l->producto_id,'cantidad'=>(string)$l->cantidad_solicitada])->all());
+            [$m,$plans]=$this->evaluar($sid,(int)$t->bodega_origen_id,(int)$t->bodega_destino_id,$t->modalidad,$items->map(fn($l)=>['producto_id'=>$l->producto_id,'cantidad'=>(string)$l->cantidad_solicitada])->all(),$t->alcance_traslado??'INTERNO');
             abort_unless((int)$m->id===(int)$o->motivo_id&&$m->regla===$o->regla_snapshot&&$m->politica_cpp===$o->politica_cpp_snapshot&&(int)$o->indicador_traslado_sii===5,409,'Regla modificada.');
             $details=DB::table('inventario_operaciones_detalle')->where('operacion_id',$o->id)->lockForUpdate()->get();
             abort_unless($details->count()===count($plans)*2,409,'Detalle de operación inválido.');
@@ -122,7 +141,7 @@ final class TraspasosInventarioControlador extends Controller
         return [$items,$details,$plans];
     }
     private function acreditarCabecera(object $t,int $sid,string $etapa):void{
-        [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,(int)$t->bodega_origen_id,(int)$t->bodega_destino_id,$t->modalidad,$etapa);
+        [$origin,$dest]=(new AlcanceTraspasoIntersucursal())->acreditar($sid,(int)$t->bodega_origen_id,(int)$t->bodega_destino_id,$t->modalidad,$etapa,$t->alcance_traslado??'INTERNO');
         abort_unless($origin===(int)$t->sucursal_origen_id&&$dest===(int)$t->sucursal_destino_id,409,'Atribución de traspaso modificada.');
     }
     private function cargar(int $id,int $sid,string $etapa='DESPACHO'): array {
@@ -141,6 +160,10 @@ final class TraspasosInventarioControlador extends Controller
             $sid=(int)app(ContextoCompras::class)->resolver($r,true)->id;$uid=(int)$r->user()->id;
             [$t,$o]=$this->cargar($id,$sid);
             abort_unless($t->estado==='BORRADOR'&&in_array((int)$o->estado_id,[$this->estado('INV_PEND_APROBACION'),$this->estado('INV_APROBADA')],true)&&(int)$o->version===(int)$v['version'],409,'Solo solicitudes sin ejecución pueden anularse.');
+            if(($t->alcance_traslado??'INTERNO')==='EXTERNO'){
+                abort_unless($r->input('documento_externo_anulacion_revisada')===true,409,'Confirme revisión documental; anular el traspaso no anula la guía fiscal.');
+                (new EvidenciaTraspasoExterno())->leer($t,$o);
+            }
             abort_if($t->guia_despacho_id!==null||DB::table('inventario_operaciones_detalle')->where('operacion_id',$o->id)->whereNotNull('kardex_id')->exists(),409,'Hay documentos o movimientos asociados.');
             $items=DB::table('inventario_traspasos_detalle')->where('traspaso_id',$id)->lockForUpdate()->get();
             foreach($items as $l)foreach(['cantidad_despachada','cantidad_recibida','cantidad_regularizada'] as $f)abort_unless(BigDecimal::of($l->$f)->isZero(),409,'Traspaso iniciado.');
@@ -160,11 +183,15 @@ final class TraspasosInventarioControlador extends Controller
             [$t,$o]=$this->cargar($id,$sid);$approved=$this->estado('INV_APROBADA');$done=$this->estado('INV_CONFIRMADA');
             $modalidad=$despacho?'DESPACHO_RECEPCION':'INMEDIATO';$estadoFinal=$despacho?'DESPACHADO':'RECIBIDO';
             abort_unless($t->modalidad===$modalidad,409,'Modalidad incompatible con esta acción.');
-            if((int)$o->estado_id===$done&&in_array($t->estado,$despacho?['DESPACHADO','PARCIAL','RECIBIDO']:['RECIBIDO'],true)&&$o->token_confirmacion===$token&&(int)$o->confirmado_por===$uid)return ['id'=>$id,'estado_operacion'=>'INV_CONFIRMADA','estado_traspaso'=>$t->estado,'version'=>(int)$o->version];
+            if((int)$o->estado_id===$done&&in_array($t->estado,$despacho?['DESPACHADO','PARCIAL','RECIBIDO']:['RECIBIDO'],true)&&$o->token_confirmacion===$token&&(int)$o->confirmado_por===$uid){
+                if(($t->alcance_traslado??'INTERNO')==='EXTERNO')(new EvidenciaTraspasoExterno())->acreditarRevision($t,$o);
+                return ['id'=>$id,'estado_operacion'=>'INV_CONFIRMADA','estado_traspaso'=>$t->estado,'version'=>(int)$o->version];
+            }
             abort_unless($t->estado==='BORRADOR'&&$t->guia_despacho_id===null,409,'Traspaso no ejecutable sin validar su documentación.');
             abort_unless((int)$o->estado_id===$approved&&(int)$o->version===(int)$v['version']&&$o->aprobado_por&&(int)$o->aprobado_por!==(int)$o->creado_por,409,'Se requiere aprobación y versión vigente.');
             abort_if(DB::table('inventario_operaciones')->where('token_confirmacion',$token)->lockForUpdate()->first(['id']),409,'Token utilizado.');
             [$items,$details,$plans]=$this->revisarGuardado($t,$o,$sid);
+            if(($t->alcance_traslado??'INTERNO')==='EXTERNO')(new EvidenciaTraspasoExterno())->acreditarRevision($t,$o,true);
             $bases=[];$lector=new LectorBaseValorizadaInventario();
             foreach($items->sortBy('producto_id') as $l){
                 $pid=(int)$l->producto_id;$plan=$plans[$pid];$p=DB::table('productos')->where('id',$pid)->lockForUpdate()->first();
@@ -185,7 +212,7 @@ final class TraspasosInventarioControlador extends Controller
                 $actual=$lector->leer((int)$pid,DB::table('stock')->where('producto_id',$pid)->orderBy('bodega_id')->lockForUpdate()->get());
                 abort_unless(BigDecimal::of($actual['stock_valorizado'])->isEqualTo($base),409,'El despacho alteró la base valorizada.');
             }
-            $this->historial((int)$o->id,$approved,$done,$uid,'CONFIRMAR',$despacho?'Despacho interno confirmado; tránsito valorizado y CPP conservado.':'Traspaso inmediato interno; CPP conservado, sin emisión de DTE.');
+            $this->historial((int)$o->id,$approved,$done,$uid,'CONFIRMAR',$despacho?(($t->alcance_traslado??'INTERNO')==='EXTERNO'?'Despacho externo documentado; tránsito valorizado y CPP conservado.':'Despacho interno confirmado; tránsito valorizado y CPP conservado.'):'Traspaso inmediato interno; CPP conservado, sin emisión de DTE.');
             return ['id'=>$id,'estado_operacion'=>'INV_CONFIRMADA','estado_traspaso'=>$estadoFinal,'version'=>(int)$o->version+1];
         },3))->header('Cache-Control','no-store');
     }
@@ -193,6 +220,7 @@ final class TraspasosInventarioControlador extends Controller
     private function recepcionContexto(int $id,int $sid): array {
         [$t,$dispatch]=$this->cargar($id,$sid,'RECEPCION');
         abort_unless($t->modalidad==='DESPACHO_RECEPCION'&&(int)$dispatch->estado_id===$this->estado('INV_CONFIRMADA'),409,'Despacho no confirmado.');
+        if(($t->alcance_traslado??'INTERNO')==='EXTERNO')(new EvidenciaTraspasoExterno())->acreditarRevision($t,$dispatch);
         return [$t,$dispatch];
     }
     private function recepcionPlanes(object $t,int $sid,array $items): array {

@@ -53,8 +53,9 @@ async function openSql(page){
  if(hostOK(page.url())&&await page.locator('form#sqlqueryform').count()===1){
   // Reutilizar el formulario visible y verificar su base abajo.
  }else if(hostOK(page.url())){
+  await page.waitForFunction(db=>[...document.querySelectorAll('a[href]')].some(a=>{try{const u=new URL(a.href);return u.origin==='https://php-myadmin.net'&&u.searchParams.get('db')===db&&(u.pathname==='/db_sql.php'||(u.pathname==='/index.php'&&u.searchParams.get('route')==='/database/sql'));}catch{return false;}}),DB,{timeout:15000});
   const links=await page.locator('a[href]').evaluateAll(es=>es.map(a=>a.href));
-  const targets=[...new Set(links.filter(h=>{try{const u=new URL(h);return dbURL(h)&&u.pathname==='/db_sql.php'&&!u.hash;}catch{return false;}}))];
+  const targets=[...new Set(links.filter(h=>{try{const u=new URL(h);return dbURL(h)&&!u.hash&&(u.pathname==='/db_sql.php'||(u.pathname==='/index.php'&&u.searchParams.get('route')==='/database/sql'));}catch{return false;}}))];
   need(targets.length===1,'Enlaces SQL ambiguos o ausentes en la base activa');
   if(targets.length===1)await page.goto(targets[0],{waitUntil:'domcontentloaded',timeout:45000});
   else need(await page.locator('form#sqlqueryform').count()===1,'Abra la pestana SQL de la base seleccionada antes de continuar');
@@ -67,6 +68,7 @@ async function openSql(page){
  need((db.length===1&&db[0]===DB)||(db.length===0&&dbURL(page.url())),'Base seleccionada distinta');
  const action=await form.getAttribute('action');
  need(action&&hostOK(new URL(action,page.url()).href),'Destino del formulario SQL no autorizado');
+ const dest=new URL(action,page.url());need(dest.pathname==='/import.php'||dest.pathname==='/sql.php'||(dest.pathname==='/index.php'&&dest.searchParams.get('route')==='/import'),'Ruta de formulario SQL no autorizada');
  return form;
 }
 async function fillSQL(form,sql){
@@ -120,7 +122,7 @@ async function dashboardPage(ctx){
  await target.waitForLoadState('domcontentloaded',{timeout:45000});
  await target.waitForURL(u=>u.origin===ORIGIN&&u.searchParams.get('db')===DB,{timeout:25000}).catch(()=>{});
  need(hostOK(target.url()),'No se alcanzo phpMyAdmin autorizado');
- const info=await target.evaluate(db=>({path:location.pathname,dbInUrl:new URL(location.href).searchParams.get('db')===db,sqlForms:document.querySelectorAll('form#sqlqueryform').length,sqlLinks:[...document.querySelectorAll('a[href]')].filter(a=>{try{const u=new URL(a.href);return u.origin===location.origin&&u.pathname==='/db_sql.php'&&u.searchParams.get('db')===db;}catch{return false;}}).length}),DB);
+ const info=await target.evaluate(db=>({path:location.pathname,dbInUrl:new URL(location.href).searchParams.get('db')===db,sqlForms:document.querySelectorAll('form#sqlqueryform').length,sqlLinks:[...document.querySelectorAll('a[href]')].filter(a=>{try{const u=new URL(a.href);return u.origin===location.origin&&(u.pathname==='/db_sql.php'||(u.pathname==='/index.php'&&u.searchParams.get('route')==='/database/sql'))&&u.searchParams.get('db')===db;}catch{return false;}}).length}),DB);
  console.log(JSON.stringify({stage:'PHPMYADMIN_OPEN',...info}));
  need(dbURL(target.url())||info.sqlLinks>0,'No se identifica la base seleccionada');
  return target;

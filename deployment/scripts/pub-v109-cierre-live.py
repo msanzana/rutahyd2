@@ -73,7 +73,33 @@ def test():
         try:authorize(r,old,new,p)
         except RuntimeError:continue
         raise RuntimeError('Guarda no rechazo')
-    print('V109_LIVE_GUARDAS_OK; sin red ni escritura')
+    # Exercise the real change method with an injected in-memory connection.
+    class Fake:
+        def __init__(self):self.data={'/htdocs/a':None,'/htdocs/guard':b'g'};self.calls=[]
+        def storbinary(self,cmd,stream):
+            need(cmd=='STOR /htdocs/a','Comando');self.calls.append(cmd);self.data['/htdocs/a']=stream.read()
+        def delete(self,path):
+            need(path=='/htdocs/a','Borrado');self.calls.append('DELETE');self.data[path]=None
+    class Stub:
+        pending=None;uncertain=False
+    class Fixture(Transport):
+        def session(self):return fake
+        def read(self,p):return fake.data[p]
+    fake=Fake();j=Stub();t=Fixture(None,[dict(r,target='/htdocs/a')],{'/htdocs/guard':b'g'},{},j)
+    for path,v in [('/htdocs/a',b'new'),('/htdocs/guard',b'x')]:
+        try:t.change(path,v)
+        except RuntimeError:continue
+        raise RuntimeError('Escritura sin acuse')
+    need(not fake.calls,'Sin acuse')
+    j.pending=('a','INTENT');t.change('/htdocs/a',b'new')
+    j.pending=('a','ROLLBACK_INTENT');t.change('/htdocs/a',None)
+    need(fake.calls==['STOR /htdocs/a','DELETE'] and fake.data['/htdocs/a'] is None,'Transferencia/reversion')
+    j.uncertain=True;j.pending=('a','INTENT')
+    try:t.change('/htdocs/a',b'new')
+    except RuntimeError:pass
+    else:raise RuntimeError('Intento incierto')
+    need(len(fake.calls)==2,'Escritura incierta')
+    print('V109_LIVE_GUARDAS_OK; adaptador simulado; sin red ni escritura productiva')
 def main():
     if sys.argv[1:]==['test']:test();return
     need(sys.argv[1:]==['preflight'] or sys.argv[1:]==['publish'],'Modo no permitido')
@@ -110,8 +136,10 @@ def main():
         if result['status'] in ('TRANSFERENCIA_VERIFICADA','ROLLBACK_VERIFICADO','BLOQUEADO_SIN_ESCRITURAS'):
             lock.unlink();locked=False
         messagebox.showinfo('Ruta H&D',result['status']+'\nCambios intentados: '+str(result['changes'])+'\nRegistros: '+str(result['records']),parent=root)
+        if result['status']!='TRANSFERENCIA_VERIFICADA':raise SystemExit(2)
     except Exception as e:
         print('V109_DETENIDO '+json.dumps(error_info(e,'publicacion' if locked else 'preflight')),flush=True)
+        if type(e) is RuntimeError:print('CONTROL: '+str(e)[:160],flush=True)
         messagebox.showerror('Ruta H&D','Operacion detenida. '+('No reintentar: existe un intento de publicacion pendiente.' if locked else 'No se realizaron escrituras. Revisar conexion o controles.'),parent=root)
         raise SystemExit(1)
     finally:

@@ -15,6 +15,7 @@ def module(name,filename):
     m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
 def readjson(p):return json.loads(p.read_bytes())
 def hexsha(v):return isinstance(v,str) and len(v)==64 and all(c in '0123456789abcdef' for c in v)
+def gitsha(v):return isinstance(v,str) and len(v)==40 and all(c in '0123456789abcdef' for c in v)
 def digits(v):return isinstance(v,str) and v.isascii() and v.isdigit() and 1<=len(v)<=24
 def entries(z,names):
     a=z.infolist()
@@ -35,7 +36,7 @@ def main():
     d=readjson(ROOT/'centro-dpapi-artefacto-autorizado.json')
     need(d.get('repository')==REPO and d.get('branch')=='main' and d.get('event')=='workflow_dispatch' and d.get('conclusion')=='success' and d.get('workflow_path')=='.github/workflows/rutahd-respaldo-dpapi-v109.yml','Origen no acreditado')
     run,attempt,artifact=d['run_id'],d['attempt'],d['artifact_id']
-    need(all(digits(x) for x in (run,attempt,artifact)) and d['artifact_name']=='rutahd-v109-dpapi-'+run and d.get('expired') is False and hexsha(d['archive_sha256']) and hexsha(d['workflow_blob_sha256']) and hexsha(d['head_sha256_evidence']) and d['public_key_sha256']==PIN and d['plan_sha256']==PLAN,'Descriptor divergente')
+    need(all(digits(x) for x in (run,attempt,artifact)) and d['artifact_name']=='rutahd-v109-dpapi-'+run and d.get('expired') is False and hexsha(d['archive_sha256']) and gitsha(d['workflow_blob_sha']) and gitsha(d['head_sha']) and d['public_key_sha256']==PIN and d['plan_sha256']==PLAN,'Descriptor divergente')
     need(isinstance(d['archive_bytes'],int) and 0<d['archive_bytes']<=MAX,'Tamano')
     folder=pathlib.Path(os.environ['OneDrive'])/'Ruta H&D - Respaldos privados'/'02 - Archivos de aplicacion cifrados'
     a=folder/('RutaHD-GitHub-'+run+'-artefacto-dpapi-cifrado.zip')

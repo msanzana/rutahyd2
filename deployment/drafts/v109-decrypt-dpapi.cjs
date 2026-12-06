@@ -48,12 +48,15 @@ function main(){
   need(process.env.LOCALAPPDATA&&process.env.OneDrive,'RUTAS');
   const dir=path.join(process.env.LOCALAPPDATA,'RutaHD','CustodiaDPAPI','V109-R1');
   const backup=path.join(process.env.OneDrive,'Ruta H&D - Respaldos privados','02 - Archivos de aplicacion cifrados','RutaHD-GitHub-'+q.run+'-respaldo-dpapi.cifrado.json');
-  const e=JSON.parse(fs.readFileSync(path.join(dir,'emergencia-verificada.json'),'utf8'));
-  need(e.status==='V109_DPAPI_EMERGENCIA_VERIFICADA'&&e.public_key_sha256===PIN&&e.portable_reopened===true&&e.password_manager_reentry_matched===true,'EMERGENCIA');
+  // Explicit V109-only exception, no assertion of portable emergency recovery.
+  need(q.authorization==='49b7ef5e1f2c47ba54896bedc95e99d2ef0967f1','AUTORIZACION');
+  const e=JSON.parse(fs.readFileSync(path.join(dir,'custodia.json'),'utf8'));
+  need(e.version==='V109-DPAPI-R1'&&e.scope==='CurrentUser'&&e.public_key_sha256===PIN&&Object.keys(e.files).sort().join(',')==='frase.dpapi,rutahd-respaldo-private.pem,rutahd-respaldo-public.pem','CUSTODIA');
+  for(const n of Object.keys(e.files))need(sha(fs.readFileSync(path.join(dir,n)))===e.files[n],'CUSTODIA');
   need(fs.statSync(backup).size<=MAX,'SOBRE');pem=fs.readFileSync(path.join(dir,'rutahd-respaldo-private.pem'));
-  need(sha(pem)===e.pem_sha256,'HUELLA_PEM');
+  need(sha(pem)===e.files['rutahd-respaldo-private.pem'],'HUELLA_PEM');
   clear=recover(fs.readFileSync(backup),q.hash,pem,q.phrase,PIN);delete q.phrase;
   fs.writeFileSync(1,clear);
  }finally{if(q)delete q.phrase;for(const b of [packet,pem,clear])if(b)b.fill(0);}
 }
-try{main();}catch(e){const allowed=new Set(['ENTRADA','RUTAS','EMERGENCIA','HUELLA_PEM','SOBRE','APERTURA_CLAVE','HUELLA','RSA','AES','ZIP']);console.error('DPAPI_RECUPERACION_DETENIDA:'+(allowed.has(e.message)?e.message:'CONTROL_LOCAL'));process.exitCode=1;}
+try{main();}catch(e){const allowed=new Set(['ENTRADA','RUTAS','AUTORIZACION','CUSTODIA','HUELLA_PEM','SOBRE','APERTURA_CLAVE','HUELLA','RSA','AES','ZIP']);console.error('DPAPI_RECUPERACION_DETENIDA:'+(allowed.has(e.message)?e.message:'CONTROL_LOCAL'));process.exitCode=1;}

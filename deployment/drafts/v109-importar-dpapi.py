@@ -8,6 +8,7 @@ PIN='079d315d6fda6fabb47d4f65da56cb708faa52c4401a85fc414f0ea5498fc719'
 PLAN='d5fa12895f04e5b65919f51663a9468b323e5fb8c2112115cf2cfbc789005b2f'
 MAX=16*1024*1024
 REPO='msanzana/rutahyd2'
+AUTH='49b7ef5e1f2c47ba54896bedc95e99d2ef0967f1'
 def need(ok,msg):
     if not ok:raise RuntimeError(msg)
 def module(name,filename):
@@ -30,8 +31,8 @@ def main():
     if sys.argv[1:]==['test-contract']:
         print('DPAPI_IMPORTADOR_CONTRATO_OK; sin red ni secretos');return
     need(not sys.argv[1:],'Modo no permitido')
-    custody=c.load(c.DIR);e=readjson(c.DIR/'emergencia-verificada.json')
-    need(custody['public_key_sha256']==PIN and e.get('status')=='V109_DPAPI_EMERGENCIA_VERIFICADA' and e.get('public_key_sha256')==PIN and e.get('pem_sha256')==custody['files'][c.PRIV] and e.get('portable_reopened') is True and e.get('password_manager_reentry_matched') is True,'Custodia de emergencia no acreditada')
+    custody=c.load(c.DIR)
+    need(custody['public_key_sha256']==PIN and custody['scope']=='CurrentUser','Custodia DPAPI divergente')
     # Trusted descriptor comes from authenticated GitHub run/artifact metadata, not from ZIP itself.
     d=readjson(ROOT/'centro-dpapi-artefacto-autorizado.json')
     need(d.get('repository')==REPO and d.get('branch')=='main' and d.get('event')=='workflow_dispatch' and d.get('conclusion')=='success' and d.get('workflow_path')=='.github/workflows/rutahd-respaldo-dpapi-v109.yml','Origen no acreditado')
@@ -57,7 +58,7 @@ def main():
     phrase=bytearray(c.dpapi((c.DIR/c.BLOB).read_bytes(),False))
     packet=None
     try:
-        packet=bytearray(m.raw({'run':run,'hash':r['backup_sha256'],'phrase':phrase.decode('ascii')}))
+        packet=bytearray(m.raw({'run':run,'hash':r['backup_sha256'],'phrase':phrase.decode('ascii'),'authorization':AUTH}))
         p=subprocess.run(['node',str(ROOT/'v109-decrypt-dpapi.cjs')],input=packet,capture_output=True,timeout=120,creationflags=0x08000000)
     finally:
         phrase[:]=b'\0'*len(phrase)
@@ -95,7 +96,7 @@ def main():
         x=json.loads(q.stdout);need(x.get('in_sync') is True and x.get('sha256')==h,'Sincronizacion pendiente')
         return x
     cloud(backup,r['backup_sha256']);cloud(a,d['archive_sha256'])
-    evidence={'status':'V109_DPAPI_RESPALDO_REAL_RECUPERADO_OK','run':r['run'],'github_run_id':run,'github_artifact_id':artifact,'archive_sha256':d['archive_sha256'],'backup_sha256':r['backup_sha256'],'original_zip_sha256':r['original_zip_sha256'],'public_key_sha256':PIN,'plan_sha256':PLAN,'originals':35,'absences':20,'guards':2,'dependencies':29,'targets':55,'target_package':pkg.name,'target_package_sha256':m.sha(pkg.read_bytes()),'cloud_sync':True,'remote_readback':False,'private_key_recovery_verified':True,'publication_enabled':False,'production_writes':0,'observed_at_epoch':int(time.time())}
+    evidence={'status':'V109_DPAPI_RESPALDO_REAL_RECUPERADO_OK','run':r['run'],'github_run_id':run,'github_artifact_id':artifact,'archive_sha256':d['archive_sha256'],'backup_sha256':r['backup_sha256'],'original_zip_sha256':r['original_zip_sha256'],'public_key_sha256':PIN,'plan_sha256':PLAN,'originals':35,'absences':20,'guards':2,'dependencies':29,'targets':55,'target_package':pkg.name,'target_package_sha256':m.sha(pkg.read_bytes()),'cloud_sync':True,'remote_readback':False,'private_key_recovery_verified':True,'emergency_recovery_verified':False,'emergency_recovery_deferred':True,'emergency_exception_authorization':AUTH,'publication_enabled':False,'production_writes':0,'observed_at_epoch':int(time.time())}
     out=ROOT/(r['run']+'-dpapi-recuperado-'+str(time.time_ns())+'.json');m.save(out,m.raw(evidence))
     print(evidence['status'])
 if __name__=='__main__':

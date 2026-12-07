@@ -1,0 +1,68 @@
+name: Ruta HD - Inspeccion V109 impuestos HTTP
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validar:
+    if: github.repository == 'msanzana/rutahyd2' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: ci_local
+          MARIADB_DATABASE: rutahyd_inspeccion_ci
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: log
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: rutahyd_inspeccion_ci
+      DB_USERNAME: root
+      DB_PASSWORD: ci_local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 587e9b74f433c9c40c0c16eb71d13e240b1c0e21
+          persist-credentials: false
+          path: backend
+      - uses: actions/checkout@v4
+        with:
+          ref: fb3982f3c0fbb68699f761be49d0727697565b3e
+          persist-credentials: false
+          path: fixture
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          extensions: mbstring, fileinfo, pdo_mysql, iconv
+      - name: Cotejar candidato y preparar fixture
+        run: |
+          set -euo pipefail
+          echo 'a82a2422c514a26497fb75e379f4ca464471709c65d8c0f4fb051ddb16c61021  fixture/tests/fixtures/inspeccion-v109/ImpuestosControlador.php' | sha256sum -c -
+          cp fixture/tests/fixtures/inspeccion-v109/ImpuestosControlador.php backend/app/Http/Controllers/
+          cp fixture/tests/inspeccion_impuestos_v109.php backend/tests/
+          cd backend
+          php -l app/Http/Controllers/ImpuestosControlador.php
+          php -l tests/inspeccion_impuestos_v109.php
+          php -r 'if ((require "config/productos_impuestos.php")!==["habilitado"=>false])exit(1);'
+      - name: Instalar dependencias
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validacion HTTP JWT y auditoria en base aislada
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          php tests/inspeccion_impuestos_v109.php | tee /tmp/inspeccion.log
+          grep -Fx INSPECCION_IMPUESTOS_HTTP_ACL_AUDITORIA_OK /tmp/inspeccion.log
+          grep -Fx INSPECCION_IMPUESTOS_ASIGNACION_GUARDAS_OK /tmp/inspeccion.log
+          echo 'Sin credenciales de produccion, DDL remoto ni publicacion.'

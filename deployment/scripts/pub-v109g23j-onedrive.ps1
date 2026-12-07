@@ -36,7 +36,9 @@ function Get-BytesHash([byte[]]$bytes){
     $h=[Security.Cryptography.SHA256]::Create()
     try {return [BitConverter]::ToString($h.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()} finally {$h.Dispose()}
 }
-$root=Join-Path $env:OneDrive 'Ruta H&D - Respaldos privados'
+$documents=@('Documentos','Documents') | ForEach-Object {Join-Path $env:OneDrive $_} | Where-Object {Test-Path -LiteralPath (Join-Path $_ 'Ruta H&D - Respaldos privados') -PathType Container}
+if(@($documents).Count -ne 1){throw 'Documentos OneDrive ambiguo o raiz de custodia no localizada'}
+$root=Join-Path @($documents)[0] 'Ruta H&D - Respaldos privados'
 if(-not (Test-Path -LiteralPath $root -PathType Container)){throw 'Raiz de custodia no localizada'}
 $runFolder=Join-Path (Join-Path $root '04 - Registro y evidencias') $RunId
 $name=('{0:D6}.json' -f $Sequence)

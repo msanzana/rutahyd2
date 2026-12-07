@@ -6,7 +6,6 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use App\Services\GestionListasPrecios;
 use App\Services\ImpuestosProducto;
@@ -21,6 +20,21 @@ use Brick\Math\BigDecimal;
 final class ProductoComercialControlador extends Controller
 {
     public function __construct(private GestionListasPrecios $listasPrecios) {}
+
+    /** Consulta directa compatible con InfinityFree; no ocultar otros errores SQL. */
+    private function fotosDisponibles(): bool
+    {
+        try {
+            DB::table('productos_fotos')->select('producto_id')->limit(1)->get();
+            return true;
+        } catch (QueryException $e) {
+            if ((string)($e->errorInfo[0] ?? '') === '42S02'
+                && (int)($e->errorInfo[1] ?? 0) === 1146) {
+                return false;
+            }
+            throw $e;
+        }
+    }
 
     private const CLASIFICACIONES = [
         'rubroId' => ['rubros','rubro_id'],
@@ -258,7 +272,7 @@ final class ProductoComercialControlador extends Controller
             ->get(['b.producto_id','t.nombre as tipoNombre',
                 'b.codigo_barras as codigoBarras'])->groupBy('producto_id');
         $fotos=collect();
-        $fotosDisponibles=Schema::hasTable('productos_fotos');
+        $fotosDisponibles=$this->fotosDisponibles();
         if($fotosDisponibles && $ids){
             $fotos=DB::table('productos_fotos')->select('producto_id')
                 ->selectRaw('COUNT(*) as cantidad')->whereIn('producto_id',$ids)
@@ -567,7 +581,7 @@ final class ProductoComercialControlador extends Controller
                 $this->listasPrecios->sincronizarSkuProducto($id,(string)$cambios['sku']);
                 // Fotografías: mismo SKU actualizado en la misma transacción.
                 // Compatibilidad con servidores que aún no importaron DDL25.
-                if (Schema::hasTable('productos_fotos')) {
+                if ($this->fotosDisponibles()) {
                     DB::table('productos_fotos')->where('producto_id',$id)
                         ->update(['sku'=>(string)$cambios['sku'],'actualizado_en'=>now()]);
                 }

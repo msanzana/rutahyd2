@@ -340,6 +340,9 @@ Route::prefix('v1')->middleware('token.rutahd')->group(function(): void {
     Route::delete('/productos/{productoId}/codigos-venta/{id}',[CodigosBarrasProductoControlador::class,'desactivarVenta'])
         ->middleware('permiso.rutahd:productos.gestionar')->middleware('submodulo.rutahd:productos_listado,gestionar')->whereNumber('productoId')->whereNumber('id');
 
+    Route::get('/perfiles/gestion',[\App\Http\Controllers\PerfilesArbolControlador::class,'listar']);
+    Route::post('/perfiles/gestion',[\App\Http\Controllers\PerfilesArbolControlador::class,'crear'])->middleware('throttle:20,1');
+    Route::put('/perfiles/gestion/{id}',[\App\Http\Controllers\PerfilesArbolControlador::class,'actualizar'])->whereNumber('id')->middleware('throttle:20,1');
     Route::get('/perfiles/catalogos',[PerfilesCatalogosControlador::class,'listar']);
     Route::get('/perfiles/usuarios',[PerfilesCatalogosControlador::class,'usuarios']);
     Route::get('/usuarios',[UsuariosControlador::class,'index']);

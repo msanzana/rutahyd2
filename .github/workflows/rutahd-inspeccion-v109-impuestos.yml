@@ -1,4 +1,4 @@
-name: Ruta HD - Inspeccion V109 impuestos HTTP
+name: Ruta HD - Inspeccion V109 impuestos y stock HTTP
 on:
   workflow_dispatch:
 permissions:
@@ -37,7 +37,7 @@ jobs:
           path: backend
       - uses: actions/checkout@v4
         with:
-          ref: fb3982f3c0fbb68699f761be49d0727697565b3e
+          ref: e86ab80230efed48a4f69cb3736cf033a2fd3bac
           persist-credentials: false
           path: fixture
       - uses: shivammathur/setup-php@v2
@@ -49,9 +49,12 @@ jobs:
         run: |
           set -euo pipefail
           echo 'a82a2422c514a26497fb75e379f4ca464471709c65d8c0f4fb051ddb16c61021  fixture/tests/fixtures/inspeccion-v109/ImpuestosControlador.php' | sha256sum -c -
+          echo 'b16b6c09369b35d90db6c8b7d9852c58b2c54b14c0315b4d03e30ba555cb0395  fixture/tests/fixtures/inspeccion-v109/ComprasConsultasControlador.php' | sha256sum -c -
+          cp fixture/tests/fixtures/inspeccion-v109/ComprasConsultasControlador.php backend/app/Http/Controllers/
           cp fixture/tests/fixtures/inspeccion-v109/ImpuestosControlador.php backend/app/Http/Controllers/
           cp fixture/tests/inspeccion_impuestos_v109.php backend/tests/
           cd backend
+          php -l app/Http/Controllers/ComprasConsultasControlador.php
           php -l app/Http/Controllers/ImpuestosControlador.php
           php -l tests/inspeccion_impuestos_v109.php
           php -r 'if ((require "config/productos_impuestos.php")!==["habilitado"=>false])exit(1);'
@@ -65,4 +68,5 @@ jobs:
           php tests/inspeccion_impuestos_v109.php | tee /tmp/inspeccion.log
           grep -Fx INSPECCION_IMPUESTOS_HTTP_ACL_AUDITORIA_OK /tmp/inspeccion.log
           grep -Fx INSPECCION_IMPUESTOS_ASIGNACION_GUARDAS_OK /tmp/inspeccion.log
+          grep -Fx INSPECCION_STOCK_EXPORTACION_ACL_OK /tmp/inspeccion.log
           echo 'Sin credenciales de produccion, DDL remoto ni publicacion.'

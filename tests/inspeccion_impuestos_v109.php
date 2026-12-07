@@ -1,0 +1,73 @@
+<?php
+declare(strict_types=1);
+require dirname(__DIR__).'/vendor/autoload.php';
+$app=require dirname(__DIR__).'/bootstrap/app.php';
+$app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Http\Request;
+use App\Http\Controllers\ImpuestosControlador;
+use App\Services\ImpuestosProducto;
+function ck($ok,$msg){if(!$ok)throw new RuntimeException($msg);}
+ck(config('app.env')==='testing'&&DB::connection()->getDriverName()==='mysql'&&config('database.connections.mysql.host')==='127.0.0.1'&&DB::getDatabaseName()==='rutahyd_inspeccion_ci'&&DB::selectOne('SELECT DATABASE() AS db')->db==='rutahyd_inspeccion_ci','Base aislada obligatoria');
+DB::statement('CREATE TABLE roles(id BIGINT UNSIGNED PRIMARY KEY,codigo VARCHAR(80) NOT NULL) ENGINE=InnoDB');
+DB::statement('CREATE TABLE usuarios(id BIGINT UNSIGNED PRIMARY KEY,rol_id BIGINT UNSIGNED NOT NULL,activo TINYINT NOT NULL) ENGINE=InnoDB');
+DB::statement('CREATE TABLE tokens_acceso(id BIGINT UNSIGNED PRIMARY KEY,usuario_id BIGINT UNSIGNED NOT NULL,hash_token CHAR(64) NOT NULL,expira_en DATETIME NOT NULL) ENGINE=InnoDB');
+DB::statement('CREATE TABLE productos(id BIGINT UNSIGNED PRIMARY KEY,costo_neto DECIMAL(28,8),costo_promedio_ponderado DECIMAL(28,8)) ENGINE=InnoDB');
+DB::statement('CREATE TABLE registros_auditoria(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,usuario_id BIGINT UNSIGNED NULL,accion VARCHAR(80) NOT NULL,tipo_entidad VARCHAR(80) NOT NULL,entidad_id BIGINT UNSIGNED NULL,valores_anteriores LONGTEXT,valores_nuevos LONGTEXT,creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,KEY(tipo_entidad,entidad_id),FOREIGN KEY(usuario_id) REFERENCES usuarios(id) ON DELETE SET NULL) ENGINE=InnoDB');
+foreach(explode(';',preg_replace('/^--.*$/m','',file_get_contents(dirname(__DIR__).'/database/espanol/51_impuestos_productos_ddl.sql'))) as $s)if(trim($s)!=='')DB::statement(trim($s));
+DB::unprepared(file_get_contents(dirname(__DIR__).'/database/espanol/51_impuestos_productos_semillas.sql'));
+DB::table('roles')->insert([['id'=>1,'codigo'=>'administrador'],['id'=>2,'codigo'=>'operador']]);
+DB::table('usuarios')->insert([['id'=>1,'rol_id'=>1,'activo'=>1],['id'=>2,'rol_id'=>2,'activo'=>1]]);
+DB::table('productos')->insert([['id'=>1,'costo_neto'=>500,'costo_promedio_ponderado'=>450],['id'=>2,'costo_neto'=>100,'costo_promedio_ponderado'=>90]]);
+config(['rutahd.jwt_secret'=>str_repeat('ci-inspeccion-fixture-',3),'rutahd.jwt_issuer'=>'ci-inspeccion','rutahd.jwt_audience'=>'ci-inspeccion']);
+function token(int $uid):string{
+ $jti=hash('sha256','fixture-'.$uid);
+ DB::table('tokens_acceso')->insert(['id'=>$uid,'usuario_id'=>$uid,'hash_token'=>hash('sha256',$jti),'expira_en'=>now()->addHour()]);
+ return \Firebase\JWT\JWT::encode(['iss'=>config('rutahd.jwt_issuer'),'aud'=>config('rutahd.jwt_audience'),'sub'=>(string)$uid,'jti'=>$jti,'iat'=>time()-2,'nbf'=>time()-2,'exp'=>time()+600],config('rutahd.jwt_secret'),'HS256');
+}
+$a=token(1);$b=token(2);
+// Register only the two new route definitions, copied verbatim from candidate route contract.
+Route::prefix('api/v1')->middleware('token.rutahd')->group(function(){
+ Route::get('/impuestos',[ImpuestosControlador::class,'listar'])->middleware('throttle:60,1');
+ Route::put('/impuestos/{id}',[ImpuestosControlador::class,'actualizar'])->whereNumber('id')->middleware('throttle:20,1');
+});
+function callTax(string $method,string $uri,?string $token,int $expected,array $body=[]):array{
+ global $app;
+ $headers=['HTTP_ACCEPT'=>'application/json','CONTENT_TYPE'=>'application/json'];
+ if($token!==null)$headers['HTTP_AUTHORIZATION']='Bearer '.$token;
+ $r=Request::create('/api/v1'.$uri,$method,[],[],[],$headers,$method==='PUT'?json_encode($body,JSON_THROW_ON_ERROR):null);
+ $kernel=$app->make(\Illuminate\Contracts\Http\Kernel::class);$res=$kernel->handle($r);
+ $status=$res->getStatusCode();$data=json_decode($res->getContent(),true);$kernel->terminate($r,$res);
+ ck($status===$expected,"HTTP $method $uri expected $expected got $status ".json_encode($data));return $data??[];
+}
+ck(!ImpuestosProducto::habilitado(),'Guarda inicial');
+callTax('GET','/impuestos',null,401);
+callTax('GET','/impuestos',$b,403);
+callTax('GET','/impuestos',$a,409);
+config(['productos_impuestos.habilitado'=>true]);
+$page=callTax('GET','/impuestos',$a,200);ck($page['total']===33&&count($page['data'])===25,'Paginador');
+$page2=callTax('GET','/impuestos?page=2',$a,200);ck(count($page2['data'])===8,'Pagina dos');
+$x=callTax('GET','/impuestos?buscar=27',$a,200);ck($x['total']===1&&(int)$x['data'][0]['codigo_sii']===27,'Busqueda');
+$t=$x['data'][0];$id=(int)$t['id'];$uri='/impuestos/'.$id;$old=$t['observacion'];$new='Observación nueva de prueba';
+$before=(array)DB::table('impuestos')->where('id',$id)->first();
+callTax('PUT',$uri,$b,403,['observacion'=>$new,'observacion_anterior'=>$old]);
+callTax('PUT',$uri,$a,422,['observacion'=>$new,'observacion_anterior'=>$old,'valor_referencia'=>99]);
+callTax('PUT',$uri,$a,409,['observacion'=>$new,'observacion_anterior'=>'Version anterior falsa']);
+ck(DB::table('registros_auditoria')->count()===0,'Rechazo sin escritura');
+callTax('PUT',$uri,$a,200,['observacion'=>$new,'observacion_anterior'=>$old]);
+$after=(array)DB::table('impuestos')->where('id',$id)->first();
+ck($after['observacion']===$new,'Observacion');
+unset($before['observacion'],$before['actualizado_en'],$after['observacion'],$after['actualizado_en']);ck($before===$after,'Datos oficiales intactos');
+$log=DB::table('registros_auditoria')->first();ck((int)$log->usuario_id===1&&$log->accion==='IMPUESTO_OBSERVACION'&&(int)$log->entidad_id===$id&&json_decode($log->valores_anteriores,true)['observacion']===$old&&json_decode($log->valores_nuevos,true)['observacion']===$new,'Auditoria');
+callTax('PUT',$uri,$a,200,['observacion'=>$new,'observacion_anterior'=>$new]);ck(DB::table('registros_auditoria')->count()===1,'Idempotencia');
+echo "INSPECCION_IMPUESTOS_HTTP_ACL_AUDITORIA_OK\n";
+$tax=new ImpuestosProducto();$master=(array)DB::table('productos')->where('id',1)->first();
+DB::transaction(fn()=>$tax->sincronizar(1,[$id]));ck($tax->porProductos([1,2])->get(1)->count()===1&&!$tax->porProductos([1,2])->has(2),'Asignacion aislada');
+$other=(int)DB::table('impuestos')->where('codigo_sii',271)->value('id');
+try{DB::transaction(fn()=>$tax->sincronizar(1,[$id,$other]));throw new RuntimeException('Exclusividad no aplicada');}catch(\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e){ck($e->getStatusCode()===422,'Exclusividad');}
+ck($tax->porProductos([1])->get(1)->count()===1,'Rollback');
+DB::transaction(fn()=>$tax->sincronizar(1,[]));ck($tax->porProductos([1])->isEmpty(),'Baja logica');
+ck((array)DB::table('productos')->where('id',1)->first()===$master,'Costo CPP intactos');
+config(['productos_impuestos.habilitado'=>false]);callTax('GET','/impuestos',$a,409);
+echo "INSPECCION_IMPUESTOS_ASIGNACION_GUARDAS_OK\n";

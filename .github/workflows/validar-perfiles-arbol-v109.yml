@@ -1,0 +1,44 @@
+name: Validar perfiles arbol V109 (sin despliegue)
+on:
+  push:
+    branches: [feature/v109-perfiles-arbol-crud]
+    paths: ['app/Http/Controllers/PerfilesArbolControlador.php','routes/api.php','tests/perfiles_arbol_integracion_v109.php','.github/workflows/validar-perfiles-arbol-v109.yml']
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      db:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: fixture_root_local
+          MARIADB_DATABASE: rutahyd_perfiles_ci
+          MARIADB_USER: rutahd_fixture
+          MARIADB_PASSWORD: fixture_perfiles_local
+        ports:
+          - 13359:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=4s --health-retries=20
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 13359
+      DB_DATABASE: rutahyd_perfiles_ci
+      DB_USERNAME: rutahd_fixture
+      DB_PASSWORD: fixture_perfiles_local
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, mbstring
+          tools: composer:v2
+      - run: composer install --no-interaction --prefer-dist
+      - run: php -l app/Http/Controllers/PerfilesArbolControlador.php && php -l routes/api.php
+      - run: php tests/perfiles_arbol_integracion_v109.php | tee /tmp/perfiles-fixture.log
+      - run: grep -Fx PERFILES_ARBOL_HTTP_ACL_OK /tmp/perfiles-fixture.log

@@ -71,3 +71,44 @@ DB::transaction(fn()=>$tax->sincronizar(1,[]));ck($tax->porProductos([1])->isEmp
 ck((array)DB::table('productos')->where('id',1)->first()===$master,'Costo CPP intactos');
 config(['productos_impuestos.habilitado'=>false]);callTax('GET','/impuestos',$a,409);
 echo "INSPECCION_IMPUESTOS_ASIGNACION_GUARDAS_OK\n";
+
+/* Stock: isolated two-branch fixture; no production guard changes. */
+DB::statement('ALTER TABLE productos ADD sku VARCHAR(80), ADD nombre VARCHAR(160)');
+DB::table('productos')->where('id',1)->update(['sku'=>'0001','nombre'=>'Producto local']);
+DB::table('productos')->where('id',2)->update(['sku'=>'0002','nombre'=>'Producto ajeno']);
+DB::statement('CREATE TABLE sucursales(id BIGINT UNSIGNED PRIMARY KEY,nombre VARCHAR(160),activo TINYINT NOT NULL) ENGINE=InnoDB');
+DB::statement('CREATE TABLE bodegas(id BIGINT UNSIGNED PRIMARY KEY,nombre VARCHAR(160),activo TINYINT NOT NULL) ENGINE=InnoDB');
+DB::statement('CREATE TABLE inventario_bodegas_sucursales(bodega_id BIGINT UNSIGNED PRIMARY KEY,sucursal_id BIGINT UNSIGNED) ENGINE=InnoDB');
+DB::statement('CREATE TABLE sesiones_sucursales(token_acceso_id BIGINT UNSIGNED PRIMARY KEY,sucursal_id BIGINT UNSIGNED) ENGINE=InnoDB');
+DB::statement('CREATE TABLE usuarios_sucursales(usuario_id BIGINT UNSIGNED,sucursal_id BIGINT UNSIGNED,activo TINYINT,PRIMARY KEY(usuario_id,sucursal_id)) ENGINE=InnoDB');
+DB::statement('CREATE TABLE permisos(id BIGINT UNSIGNED PRIMARY KEY,codigo VARCHAR(100)) ENGINE=InnoDB');
+DB::statement('CREATE TABLE roles_permisos(rol_id BIGINT UNSIGNED,permiso_id BIGINT UNSIGNED,PRIMARY KEY(rol_id,permiso_id)) ENGINE=InnoDB');
+DB::statement('CREATE TABLE stock(id BIGINT UNSIGNED PRIMARY KEY,producto_id BIGINT UNSIGNED,bodega_id BIGINT UNSIGNED,disponible DECIMAL(28,8),transito DECIMAL(28,8),comprometido DECIMAL(28,8),cantidad_fisica DECIMAL(28,8)) ENGINE=InnoDB');
+DB::table('sucursales')->insert([['id'=>1,'nombre'=>'Sucursal local','activo'=>1],['id'=>2,'nombre'=>'Sucursal ajena','activo'=>1]]);
+DB::table('bodegas')->insert([['id'=>1,'nombre'=>'Central','activo'=>1],['id'=>2,'nombre'=>'Externa','activo'=>1]]);
+DB::table('inventario_bodegas_sucursales')->insert([['bodega_id'=>1,'sucursal_id'=>1],['bodega_id'=>2,'sucursal_id'=>2]]);
+DB::table('sesiones_sucursales')->insert([['token_acceso_id'=>1,'sucursal_id'=>1],['token_acceso_id'=>2,'sucursal_id'=>2]]);
+DB::table('usuarios_sucursales')->insert(['usuario_id'=>2,'sucursal_id'=>2,'activo'=>1]);
+DB::table('permisos')->insert(['id'=>1,'codigo'=>'inventario.gestionar']);
+$rows=[];for($i=1;$i<=31;$i++)$rows[]=['id'=>$i,'producto_id'=>1,'bodega_id'=>1,'disponible'=>'4.12500000','transito'=>'1.00000000','comprometido'=>'0','cantidad_fisica'=>'4.12500000'];
+$rows[]=['id'=>32,'producto_id'=>2,'bodega_id'=>2,'disponible'=>'99','transito'=>'0','comprometido'=>'0','cantidad_fisica'=>'99'];DB::table('stock')->insert($rows);
+Route::prefix('api/v1')->middleware('token.rutahd')->group(function(){
+ Route::get('/inventario-consultas/{modulo}',[\App\Http\Controllers\ComprasConsultasControlador::class,'listar'])->where('modulo','stock|kardex')->middleware('permiso.rutahd:inventario.gestionar');
+});
+$uri='/inventario-consultas/stock';
+config(['compras_multisucursal.habilitado'=>false]);callTax('GET',$uri.'?exportar=1',$a,409);
+config(['compras_multisucursal.habilitado'=>true]);
+callTax('GET',$uri.'?exportar=1',null,401);callTax('GET',$uri.'?exportar=1',$b,403);
+$stock=callTax('GET',$uri,$a,200);ck($stock['total']===31&&count($stock['data'])===25,'Stock paginado');
+$all=callTax('GET',$uri.'?exportar=1',$a,200);ck($all['total']===31&&count($all['data'])===31&&$all['sucursal']['nombre']==='Sucursal local','Exportacion completa y local');
+ck(count(array_filter($all['data'],fn($v)=>$v['bodega']!=='Central'))===0,'Sin fuga de bodega');
+ck((string)$all['data'][0]['disponible']==='4.12500000','Precision');
+$filtered=callTax('GET',$uri.'?exportar=1&buscar=0001&bodega_id=1',$a,200);ck($filtered['total']===31&&$filtered['filtros']['bodega']==='Central','Filtros');
+$empty=callTax('GET',$uri.'?exportar=1&buscar=ninguno',$a,200);ck($empty['total']===0&&$empty['data']===[],'Vacio');
+callTax('GET',$uri.'?exportar=1&bodega_id=2',$a,404);
+DB::table('roles_permisos')->insert(['rol_id'=>2,'permiso_id'=>1]);
+$other=callTax('GET',$uri.'?exportar=1',$b,200);ck($other['total']===1&&$other['data'][0]['sku']==='0002'&&$other['sucursal']['nombre']==='Sucursal ajena','Segundo usuario aislado');
+$extra=[];for($i=33;$i<=5002;$i++){$extra[]=['id'=>$i,'producto_id'=>1,'bodega_id'=>1,'disponible'=>1,'transito'=>0,'comprometido'=>0,'cantidad_fisica'=>1];if(count($extra)===250){DB::table('stock')->insert($extra);$extra=[];}}if($extra)DB::table('stock')->insert($extra);
+callTax('GET',$uri.'?exportar=1',$a,422);
+ck(DB::table('stock')->count()===5002,'Exportacion no modifica stock');
+config(['compras_multisucursal.habilitado'=>false]);echo "INSPECCION_STOCK_EXPORTACION_ACL_OK\n";

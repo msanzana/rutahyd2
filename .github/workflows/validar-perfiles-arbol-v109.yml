@@ -2,7 +2,7 @@ name: Validar perfiles arbol V109 (sin despliegue)
 on:
   push:
     branches: [feature/v109-perfiles-arbol-crud]
-    paths: ['app/Http/Controllers/PerfilesArbolControlador.php','routes/api.php','tests/perfiles_arbol_integracion_v109.php','.github/workflows/validar-perfiles-arbol-v109.yml']
+    paths: ['app/Http/Controllers/PerfilesArbolControlador.php','routes/api.php','tests/perfiles_arbol_integracion_v109.php','tests/productos_fotos_sql_directo_v109.php','tests/fixtures/perfiles-v109/ProductoComercialControlador.php','.github/workflows/validar-perfiles-arbol-v109.yml']
 permissions:
   contents: read
 jobs:
@@ -42,3 +42,6 @@ jobs:
       - run: php -l app/Http/Controllers/PerfilesArbolControlador.php && php -l routes/api.php
       - run: php tests/perfiles_arbol_integracion_v109.php | tee /tmp/perfiles-fixture.log
       - run: grep -Fx PERFILES_ARBOL_HTTP_ACL_OK /tmp/perfiles-fixture.log
+      - run: php -l tests/fixtures/perfiles-v109/ProductoComercialControlador.php && php -l tests/productos_fotos_sql_directo_v109.php
+      - run: php tests/productos_fotos_sql_directo_v109.php | tee /tmp/fotos-fixture.log
+      - run: grep -Fx PRODUCTOS_FOTOS_SQL_DIRECTO_OK /tmp/fotos-fixture.log

@@ -26,7 +26,7 @@ $method=new ReflectionMethod(\App\Http\Controllers\ProductoComercialControlador:
 class FotosFixture {
  public static function tablaFotosAusente(QueryException $e):bool {global $method;return $method->invoke(null,$e);}
  public static function run(string $fragment,array $ids=[],int $id=1,array $cambios=[]):array {
-  eval($fragment);
+  eval('use Illuminate\\Database\\QueryException; use Illuminate\\Support\\Facades\\DB; '.$fragment);
   return [$fotosDisponibles??null,$fotos??null];
  }
 }
